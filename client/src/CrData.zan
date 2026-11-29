@@ -1,0 +1,384 @@
+using System;
+using System.Collections.Generic;
+using Kit;
+
+// 地底爬行 · 静态数据表：职业、敌人、道具、遗物、事件、成就、深渊难度。
+
+public class ClassDef {
+    public int id; public string name; public string title; public int hp; public int atk; public int def; public int crit;
+    public string skill; public string skillDesc; public int cd; public string passive; public string unlock; public int color;
+    public ClassDef(int id, string n, string t, int hp, int atk, int def, int crit, string sk, string skd, int cd, string pas, string un, int col) {
+        this.id = id; this.name = n; this.title = t; this.hp = hp; this.atk = atk; this.def = def; this.crit = crit;
+        this.skill = sk; this.skillDesc = skd; this.cd = cd; this.passive = pas; this.unlock = un; this.color = col;
+    }
+}
+
+public class ItemDef {
+    public int id; public string name; public string desc; public int price; public int color;
+    public ItemDef(int id, string n, string d, int p, int c) { this.id = id; this.name = n; this.desc = d; this.price = p; this.color = c; }
+}
+
+public class RelicDef {
+    public int id; public string name; public string desc; public int tier; public int color; public string glyph;
+    public RelicDef(int id, string n, string d, int t, int c, string g) { this.id = id; this.name = n; this.desc = d; this.tier = t; this.color = c; this.glyph = g; }
+}
+
+public class AchDef {
+    public int id; public string name; public string desc; public string stat; public int target;
+    public AchDef(int id, string n, string d, string s, int t) { this.id = id; this.name = n; this.desc = d; this.stat = s; this.target = t; }
+}
+
+public class Data {
+    // 切换语言后清空缓存，让名字与描述按新语言重建
+    public static void Reset() { Data.classes = null; Data.items = null; Data.relics = null; Data.achs = null; }
+
+    // ---------------------------------------------------------------- 职业
+    static List<ClassDef> classes;
+    public static List<ClassDef> Classes() {
+        if (Data.classes != null) { return Data.classes; }
+        List<ClassDef> c = new List<ClassDef>();
+        c.Add(new ClassDef(0, Tr.T("class.0.name", "艾琳"), Tr.T("class.0.title", "灯守"), 32, 4, 0, 8, Tr.T("class.0.skill", "灼光"), Tr.T("class.0.skillDesc", "提灯爆闪：对 2 格内敌人造成 4+等级 伤害并眩晕 1 回合"), 12,
+            Tr.T("class.0.passive", "开局携带 2 瓶治疗药水"), Tr.T("class.0.unlock", "初始解锁"), 0xFFFFB04A));
+        c.Add(new ClassDef(1, Tr.T("class.1.name", "老博"), Tr.T("class.1.title", "掘墓人"), 42, 3, 1, 5, Tr.T("class.1.skill", "壁垒"), Tr.T("class.1.skillDesc", "立起墓碑盾：获得 10+2×等级 点护盾"), 14,
+            Tr.T("class.1.passive", "每次击杀回复 1 点生命"), Tr.T("class.1.unlock", "抵达第 4 层解锁"), 0xFF8A9AA8));
+        c.Add(new ClassDef(2, Tr.T("class.2.name", "芙蕾"), Tr.T("class.2.title", "火药匠"), 28, 3, 0, 8, Tr.T("class.2.skill", "投弹"), Tr.T("class.2.skillDesc", "向最近的可见敌人投掷炸弹：3×3 范围 8+层数 伤害"), 8,
+            Tr.T("class.2.passive", "开局 3 枚火药弹，火药弹伤害 +4"), Tr.T("class.2.unlock", "累计击杀 80 个敌人解锁"), 0xFFFF7A3A));
+        c.Add(new ClassDef(3, Tr.T("class.3.name", "夜"), Tr.T("class.3.title", "影行者"), 30, 5, 0, 20, Tr.T("class.3.skill", "隐匿"), Tr.T("class.3.skillDesc", "隐身 5 回合：敌人失去目标，隐身中的攻击必定三倍暴击"), 15,
+            Tr.T("class.3.passive", "暴击率 20%，对未察觉的敌人伤害翻倍"), Tr.T("class.3.unlock", "击败菌母解锁"), 0xFF8A7AE0));
+        Data.classes = c;
+        return c;
+    }
+
+    // ---------------------------------------------------------------- 敌人
+    public const int MobKinds = 16;
+    public static string MobName(int i) {
+        string[] a = new string[] {
+            Tr.T("mob.0.name", "史莱姆"),
+            Tr.T("mob.1.name", "洞穴鼠"),
+            Tr.T("mob.2.name", "尖啸蝠"),
+            Tr.T("mob.3.name", "骸骨卫兵"),
+            Tr.T("mob.4.name", "灰袍咒师"),
+            Tr.T("mob.5.name", "岩甲魔像"),
+            Tr.T("mob.6.name", "深渊守望者"),
+            Tr.T("mob.7.name", "穴蛛"),
+            Tr.T("mob.8.name", "菌菇人"),
+            Tr.T("mob.9.name", "游魂"),
+            Tr.T("mob.10.name", "火蜥蜴"),
+            Tr.T("mob.11.name", "虚空之眼"),
+            Tr.T("mob.12.name", "窃贼鼠"),
+            Tr.T("mob.13.name", "爆裂甲虫"),
+            Tr.T("mob.14.name", "菌母"),
+            Tr.T("mob.15.name", "宝箱怪") };
+        return a[i];
+    }
+    public static string MobDesc(int i) {
+        string[] a = new string[] {
+            Tr.T("mob.0.desc", "黏糊糊的，动作迟缓，隔一回合才挪一步。"),
+            Tr.T("mob.1.desc", "成群出没，血薄但咬人疼。"),
+            Tr.T("mob.2.desc", "飞得毫无章法，难以预判。"),
+            Tr.T("mob.3.desc", "披着锈甲，会循着你的气味追过来。亡灵。"),
+            Tr.T("mob.4.desc", "保持距离，远远投出暗影弹。虚空系。"),
+            Tr.T("mob.5.desc", "厚重坚硬，行动迟缓但一拳很痛。"),
+            Tr.T("mob.6.desc", "深渊尽头的看守。会召唤爪牙，半血后狂暴。虚空系。"),
+            Tr.T("mob.7.desc", "咬人带毒，中毒每回合掉血。"),
+            Tr.T("mob.8.desc", "被打中时喷出孢子，让周围的人中毒。"),
+            Tr.T("mob.9.desc", "能穿墙游荡的亡魂。亡灵。"),
+            Tr.T("mob.10.desc", "浑身冒火，攻击会点燃你。"),
+            Tr.T("mob.11.desc", "会瞬移到你附近，远程凝视。虚空系。"),
+            Tr.T("mob.12.desc", "偷走你的金币就跑，追上它能拿回来。"),
+            Tr.T("mob.13.desc", "死亡时爆炸，别在它身边补刀。"),
+            Tr.T("mob.14.desc", "沼泽的母体，不断催生菌菇人，孢子遍布大厅。"),
+            Tr.T("mob.15.desc", "伪装成宝箱的怪物，撞上去才会露出獠牙。") };
+        return a[i];
+    }
+    public static int[] mobHp = new int[] { 7, 5, 5, 13, 9, 24, 110, 8, 11, 9, 14, 12, 7, 6, 62, 18 };
+    public static int[] mobAtk = new int[] { 2, 2, 3, 4, 4, 6, 8, 3, 3, 4, 5, 4, 2, 3, 6, 5 };
+    public static int[] mobDef = new int[] { 0, 0, 0, 1, 0, 2, 2, 0, 1, 0, 1, 0, 0, 0, 1, 1 };
+    public static int[] mobXp = new int[] { 3, 2, 3, 6, 7, 12, 80, 5, 6, 6, 8, 9, 4, 4, 40, 10 };
+    public static int[] mobColor = new int[] { 0xFF5CC860, 0xFF9A8A7C, 0xFF8A6AA8, 0xFFE2DAC4, 0xFFB46AFF, 0xFFFF9A3A, 0xFFC84AE0,
+        0xFF6A5A4A, 0xFFE07AB8, 0xFFA8E0FF, 0xFFFF6A2A, 0xFF7A5AFF, 0xFFC8A060, 0xFF9AC83A, 0xFFE08AD0, 0xFFC8904A };
+    public static bool Undead(int k) { return k == 3 || k == 9; }
+    public static bool Voidish(int k) { return k == 4 || k == 6 || k == 11; }
+
+    // 精英词缀
+    public static string AffixName(int i) {
+        string[] a = new string[] {
+            Tr.T("affix.0.name", "狂暴"),
+            Tr.T("affix.1.name", "坚甲"),
+            Tr.T("affix.2.name", "迅捷"),
+            Tr.T("affix.3.name", "吸血"),
+            Tr.T("affix.4.name", "剧毒"),
+            Tr.T("affix.5.name", "再生") };
+        return a[i];
+    }
+    public static string AffixDesc(int i) {
+        string[] a = new string[] {
+            Tr.T("affix.0.desc", "攻击 +3"),
+            Tr.T("affix.1.desc", "防御 +2"),
+            Tr.T("affix.2.desc", "每回合行动两次"),
+            Tr.T("affix.3.desc", "命中时回复生命"),
+            Tr.T("affix.4.desc", "攻击使你中毒"),
+            Tr.T("affix.5.desc", "每回合回复 2 生命") };
+        return a[i];
+    }
+
+    // ---------------------------------------------------------------- 道具（消耗品）
+    public const int ItemCount = 15;
+    static List<ItemDef> items;
+    public static List<ItemDef> Items() {
+        if (Data.items != null) { return Data.items; }
+        List<ItemDef> l = new List<ItemDef>();
+        l.Add(new ItemDef(0, Tr.T("item.0.name", "治疗药水"), Tr.T("item.0.desc", "回复 45% 生命"), 25, 0xFFE0364E));
+        l.Add(new ItemDef(1, Tr.T("item.1.name", "大治疗药水"), Tr.T("item.1.desc", "回满生命并解除中毒灼烧"), 55, 0xFFFF6A8A));
+        l.Add(new ItemDef(2, Tr.T("item.2.name", "火药弹"), Tr.T("item.2.desc", "对周围 5×5 敌人造成 9+层数 伤害"), 30, 0xFFFFB25A));
+        l.Add(new ItemDef(3, Tr.T("item.3.name", "冰霜弹"), Tr.T("item.3.desc", "冻结 2 格内敌人 3 回合并造成 3 伤害"), 35, 0xFF8EE0FF));
+        l.Add(new ItemDef(4, Tr.T("item.4.name", "显影卷轴"), Tr.T("item.4.desc", "显出整层地图、陷阱与密室"), 30, 0xFFB8E0FF));
+        l.Add(new ItemDef(5, Tr.T("item.5.name", "闪现卷轴"), Tr.T("item.5.desc", "传送到本层远处一个已探索的位置"), 30, 0xFFC8A8FF));
+        l.Add(new ItemDef(6, Tr.T("item.6.name", "雷鸣卷轴"), Tr.T("item.6.desc", "对所有可见敌人造成 8+层数 伤害"), 45, 0xFFFFF06A));
+        l.Add(new ItemDef(7, Tr.T("item.7.name", "力量药剂"), Tr.T("item.7.desc", "20 回合内攻击 +3"), 35, 0xFFFF7A3A));
+        l.Add(new ItemDef(8, Tr.T("item.8.name", "铁肤药剂"), Tr.T("item.8.desc", "20 回合内防御 +3"), 35, 0xFF9AB8D8));
+        l.Add(new ItemDef(9, Tr.T("item.9.name", "解毒草"), Tr.T("item.9.desc", "解除中毒与灼烧，回复 6 生命"), 15, 0xFF7AD08A));
+        l.Add(new ItemDef(10, Tr.T("item.10.name", "烟雾弹"), Tr.T("item.10.desc", "隐身 6 回合"), 30, 0xFFA8A8B8));
+        l.Add(new ItemDef(11, Tr.T("item.11.name", "磨刀石"), Tr.T("item.11.desc", "攻击永久 +1"), 60, 0xFFD8DDE6));
+        l.Add(new ItemDef(12, Tr.T("item.12.name", "生命苹果"), Tr.T("item.12.desc", "生命上限永久 +6"), 60, 0xFFE0465A));
+        l.Add(new ItemDef(13, Tr.T("item.13.name", "投矛"), Tr.T("item.13.desc", "对最近的可见敌人造成 10+层数 伤害"), 20, 0xFFC8A87A));
+        l.Add(new ItemDef(14, Tr.T("item.14.name", "鼓舞号角"), Tr.T("item.14.desc", "职业技能冷却立即就绪"), 30, 0xFFE8C45A));
+        Data.items = l;
+        return l;
+    }
+
+    // ---------------------------------------------------------------- 遗物（被动）
+    public const int RelicCount = 51;
+    static List<RelicDef> relics;
+    public static List<RelicDef> Relics() {
+        if (Data.relics != null) { return Data.relics; }
+        List<RelicDef> r = new List<RelicDef>();
+        r.Add(new RelicDef(0, Tr.T("relic.0.name", "吸血獠牙"), Tr.T("relic.0.desc", "每次击杀回复 3 生命"), 1, 0xFFC8325A, Tr.T("relic.0.glyph", "牙")));
+        r.Add(new RelicDef(1, Tr.T("relic.1.name", "铁指环"), Tr.T("relic.1.desc", "防御 +1"), 0, 0xFF8AB4D8, Tr.T("relic.1.glyph", "环")));
+        r.Add(new RelicDef(2, Tr.T("relic.2.name", "淬火刃"), Tr.T("relic.2.desc", "攻击 +2"), 0, 0xFFFF9A4A, Tr.T("relic.2.glyph", "刃")));
+        r.Add(new RelicDef(3, Tr.T("relic.3.name", "鹰羽"), Tr.T("relic.3.desc", "视野 +1，暴击率 +5%"), 0, 0xFFFFE08A, Tr.T("relic.3.glyph", "羽")));
+        r.Add(new RelicDef(4, Tr.T("relic.4.name", "幸运金币"), Tr.T("relic.4.desc", "拾取的金币 +30%"), 0, 0xFFFFD25A, Tr.T("relic.4.glyph", "币")));
+        r.Add(new RelicDef(5, Tr.T("relic.5.name", "荆棘甲"), Tr.T("relic.5.desc", "被近身攻击时反弹 3 伤害"), 1, 0xFF7AD08A, Tr.T("relic.5.glyph", "棘")));
+        r.Add(new RelicDef(6, Tr.T("relic.6.name", "再生苔"), Tr.T("relic.6.desc", "自然回血速度翻倍以上（每 2 回合 1 点）"), 1, 0xFF6ACC5A, Tr.T("relic.6.glyph", "苔")));
+        r.Add(new RelicDef(7, Tr.T("relic.7.name", "凤凰羽"), Tr.T("relic.7.desc", "死亡时以 50% 生命复活一次"), 2, 0xFFFF6A2A, Tr.T("relic.7.glyph", "凤")));
+        r.Add(new RelicDef(8, Tr.T("relic.8.name", "毒刃"), Tr.T("relic.8.desc", "攻击使敌人中毒 3 层"), 1, 0xFF8AE04A, Tr.T("relic.8.glyph", "毒")));
+        r.Add(new RelicDef(9, Tr.T("relic.9.name", "火刃"), Tr.T("relic.9.desc", "攻击点燃敌人 3 回合"), 1, 0xFFFF7A2A, Tr.T("relic.9.glyph", "火")));
+        r.Add(new RelicDef(10, Tr.T("relic.10.name", "冰晶坠"), Tr.T("relic.10.desc", "攻击有 15% 几率冻结敌人 2 回合"), 1, 0xFF8EE0FF, Tr.T("relic.10.glyph", "冰")));
+        r.Add(new RelicDef(11, Tr.T("relic.11.name", "双生刃"), Tr.T("relic.11.desc", "攻击有 20% 几率追加一击"), 1, 0xFFD8DDE6, Tr.T("relic.11.glyph", "双")));
+        r.Add(new RelicDef(12, Tr.T("relic.12.name", "守护符"), Tr.T("relic.12.desc", "每层第一次受到的伤害无效"), 1, 0xFFB8E0FF, Tr.T("relic.12.glyph", "符")));
+        r.Add(new RelicDef(13, Tr.T("relic.13.name", "商会徽记"), Tr.T("relic.13.desc", "商店价格 7 折"), 0, 0xFF6AFFB0, Tr.T("relic.13.glyph", "商")));
+        r.Add(new RelicDef(14, Tr.T("relic.14.name", "万能钥"), Tr.T("relic.14.desc", "宝箱额外掉落一件道具"), 0, 0xFFE8C45A, Tr.T("relic.14.glyph", "钥")));
+        r.Add(new RelicDef(15, Tr.T("relic.15.name", "探路靴"), Tr.T("relic.15.desc", "不会触发陷阱"), 0, 0xFFB89A6A, Tr.T("relic.15.glyph", "靴")));
+        r.Add(new RelicDef(16, Tr.T("relic.16.name", "地图残页"), Tr.T("relic.16.desc", "每层开局标出下行石阶"), 0, 0xFFE8D8B0, Tr.T("relic.16.glyph", "图")));
+        r.Add(new RelicDef(17, Tr.T("relic.17.name", "药囊"), Tr.T("relic.17.desc", "药水效果 +50%"), 0, 0xFFFF8AC8, Tr.T("relic.17.glyph", "囊")));
+        r.Add(new RelicDef(18, Tr.T("relic.18.name", "炼金瓶"), Tr.T("relic.18.desc", "喝药水时额外获得 6 点护盾"), 1, 0xFFB8FFD8, Tr.T("relic.18.glyph", "瓶")));
+        r.Add(new RelicDef(19, Tr.T("relic.19.name", "爆破手册"), Tr.T("relic.19.desc", "火药弹与投弹伤害 +6"), 1, 0xFFFFB25A, Tr.T("relic.19.glyph", "爆")));
+        r.Add(new RelicDef(20, Tr.T("relic.20.name", "巨人之心"), Tr.T("relic.20.desc", "生命上限 +15"), 1, 0xFFE0465A, Tr.T("relic.20.glyph", "心")));
+        r.Add(new RelicDef(21, Tr.T("relic.21.name", "狂战纹身"), Tr.T("relic.21.desc", "生命低于一半时攻击 +3"), 1, 0xFFC8283A, Tr.T("relic.21.glyph", "狂")));
+        r.Add(new RelicDef(22, Tr.T("relic.22.name", "坚盾"), Tr.T("relic.22.desc", "防御 +2，攻击 -1"), 0, 0xFF6A8AB8, Tr.T("relic.22.glyph", "盾")));
+        r.Add(new RelicDef(23, Tr.T("relic.23.name", "猫眼石"), Tr.T("relic.23.desc", "闪避率 +10%"), 1, 0xFFC8E05A, Tr.T("relic.23.glyph", "猫")));
+        r.Add(new RelicDef(24, Tr.T("relic.24.name", "磁石"), Tr.T("relic.24.desc", "自动吸取 2 格内的金币"), 0, 0xFFB8B8C8, Tr.T("relic.24.glyph", "磁")));
+        r.Add(new RelicDef(25, Tr.T("relic.25.name", "碎骨锤"), Tr.T("relic.25.desc", "对亡灵伤害 +4"), 0, 0xFFE2DAC4, Tr.T("relic.25.glyph", "锤")));
+        r.Add(new RelicDef(26, Tr.T("relic.26.name", "圣水"), Tr.T("relic.26.desc", "对虚空系敌人伤害 +50%"), 1, 0xFF8EC8FF, Tr.T("relic.26.glyph", "圣")));
+        r.Add(new RelicDef(27, Tr.T("relic.27.name", "回响铃"), Tr.T("relic.27.desc", "击杀时冻结相邻敌人 1 回合"), 1, 0xFFE8C45A, Tr.T("relic.27.glyph", "铃")));
+        r.Add(new RelicDef(28, Tr.T("relic.28.name", "余烬核心"), Tr.T("relic.28.desc", "击杀时对周围造成 4 点爆炸伤害"), 1, 0xFFFF8A3A, Tr.T("relic.28.glyph", "烬")));
+        r.Add(new RelicDef(29, Tr.T("relic.29.name", "蛛丝手套"), Tr.T("relic.29.desc", "对中毒的敌人伤害 +3"), 0, 0xFF9A8A7A, Tr.T("relic.29.glyph", "蛛")));
+        r.Add(new RelicDef(30, Tr.T("relic.30.name", "处刑者"), Tr.T("relic.30.desc", "暴击伤害改为三倍"), 2, 0xFFC8283A, Tr.T("relic.30.glyph", "刑")));
+        r.Add(new RelicDef(31, Tr.T("relic.31.name", "学者眼镜"), Tr.T("relic.31.desc", "获得的经验 +30%"), 0, 0xFFB8C8E0, Tr.T("relic.31.glyph", "镜")));
+        r.Add(new RelicDef(32, Tr.T("relic.32.name", "饥渴匕首"), Tr.T("relic.32.desc", "每次命中回复 1 生命"), 1, 0xFFC8325A, Tr.T("relic.32.glyph", "匕")));
+        r.Add(new RelicDef(33, Tr.T("relic.33.name", "灵魂灯芯"), Tr.T("relic.33.desc", "技能冷却 -30%"), 1, 0xFFFFE08A, Tr.T("relic.33.glyph", "芯")));
+        r.Add(new RelicDef(34, Tr.T("relic.34.name", "时之砂"), Tr.T("relic.34.desc", "每层开局技能立即就绪"), 0, 0xFFE8D8B0, Tr.T("relic.34.glyph", "砂")));
+        r.Add(new RelicDef(35, Tr.T("relic.35.name", "王冠碎片"), Tr.T("relic.35.desc", "攻击 +1、防御 +1、生命上限 +5"), 2, 0xFFF0C85A, Tr.T("relic.35.glyph", "冠")));
+        r.Add(new RelicDef(36, Tr.T("relic.36.name", "混沌骰"), Tr.T("relic.36.desc", "每层开局随机获得一项天赋"), 2, 0xFFC84AE0, Tr.T("relic.36.glyph", "骰")));
+        r.Add(new RelicDef(37, Tr.T("relic.37.name", "先手护符"), Tr.T("relic.37.desc", "对满血敌人的第一击 +5 伤害"), 0, 0xFFFFB04A, Tr.T("relic.37.glyph", "先")));
+        r.Add(new RelicDef(38, Tr.T("relic.38.name", "夜视镜"), Tr.T("relic.38.desc", "视野 +2"), 0, 0xFF6AFFB0, Tr.T("relic.38.glyph", "夜")));
+        r.Add(new RelicDef(39, Tr.T("relic.39.name", "黄金罗盘"), Tr.T("relic.39.desc", "小地图上显示密室位置"), 0, 0xFFFFD25A, Tr.T("relic.39.glyph", "罗")));
+        r.Add(new RelicDef(40, Tr.T("relic.40.name", "大背包"), Tr.T("relic.40.desc", "道具栏 +2 格"), 0, 0xFFB89A6A, Tr.T("relic.40.glyph", "包")));
+        r.Add(new RelicDef(41, Tr.T("relic.41.name", "战利品袋"), Tr.T("relic.41.desc", "精英额外掉落一件遗物"), 1, 0xFFE8C45A, Tr.T("relic.41.glyph", "袋")));
+        r.Add(new RelicDef(42, Tr.T("relic.42.name", "疗愈泉水"), Tr.T("relic.42.desc", "每次下潜回满生命"), 2, 0xFF6AD0FF, Tr.T("relic.42.glyph", "泉")));
+        r.Add(new RelicDef(43, Tr.T("relic.43.name", "铁胃"), Tr.T("relic.43.desc", "免疫中毒"), 0, 0xFF8AE04A, Tr.T("relic.43.glyph", "胃")));
+        r.Add(new RelicDef(44, Tr.T("relic.44.name", "防火斗篷"), Tr.T("relic.44.desc", "免疫灼烧"), 0, 0xFFFF6A2A, Tr.T("relic.44.glyph", "篷")));
+        r.Add(new RelicDef(45, Tr.T("relic.45.name", "投矛袋"), Tr.T("relic.45.desc", "每层开局获得一支投矛"), 0, 0xFFC8A87A, Tr.T("relic.45.glyph", "矛")));
+        r.Add(new RelicDef(46, Tr.T("relic.46.name", "吝啬鬼钱包"), Tr.T("relic.46.desc", "每次下潜获得持有金币 15% 的利息"), 1, 0xFFFFD25A, Tr.T("relic.46.glyph", "钱")));
+        r.Add(new RelicDef(47, Tr.T("relic.47.name", "死神镰"), Tr.T("relic.47.desc", "敌人生命低于 20% 时直接斩杀"), 2, 0xFF8A7AA8, Tr.T("relic.47.glyph", "镰")));
+        r.Add(new RelicDef(48, Tr.T("relic.48.name", "血契"), Tr.T("relic.48.desc", "攻击 +3，生命上限 -10"), 1, 0xFF8A0A1A, Tr.T("relic.48.glyph", "契")));
+        r.Add(new RelicDef(49, Tr.T("relic.49.name", "寒铁靴"), Tr.T("relic.49.desc", "每走 8 步获得 2 点护盾（上限 12）"), 1, 0xFF8EC8FF, Tr.T("relic.49.glyph", "寒")));
+        r.Add(new RelicDef(50, Tr.T("relic.50.name", "战旗"), Tr.T("relic.50.desc", "每击败一个精英，攻击永久 +1"), 1, 0xFFE0465A, Tr.T("relic.50.glyph", "旗")));
+        Data.relics = r;
+        return r;
+    }
+
+    // ---------------------------------------------------------------- 天赋（升级三选一）
+    public static string PerkName(int i) {
+        string[] a = new string[] {
+            Tr.T("perk.0.name", "强健体魄"),
+            Tr.T("perk.1.name", "锋刃"),
+            Tr.T("perk.2.name", "铁皮"),
+            Tr.T("perk.3.name", "饮血"),
+            Tr.T("perk.4.name", "鹰眼"),
+            Tr.T("perk.5.name", "药剂师"),
+            Tr.T("perk.6.name", "爆破专家"),
+            Tr.T("perk.7.name", "荆棘甲"),
+            Tr.T("perk.8.name", "疾风"),
+            Tr.T("perk.9.name", "冷静") };
+        return a[i];
+    }
+    public static string PerkDesc(int i) {
+        string[] a = new string[] {
+            Tr.T("perk.0.desc", "生命上限 +10，并回满生命"),
+            Tr.T("perk.1.desc", "攻击 +2"),
+            Tr.T("perk.2.desc", "防御 +1"),
+            Tr.T("perk.3.desc", "每次击杀回复 2 点生命"),
+            Tr.T("perk.4.desc", "视野 +1，暴击率 +10%"),
+            Tr.T("perk.5.desc", "药水效果 +50%，立即获得 1 瓶治疗药水"),
+            Tr.T("perk.6.desc", "火药弹伤害 +5，立即获得 2 枚"),
+            Tr.T("perk.7.desc", "被近身攻击时反弹 2 点伤害"),
+            Tr.T("perk.8.desc", "闪避率 +8%"),
+            Tr.T("perk.9.desc", "技能冷却 -3 回合") };
+        return a[i];
+    }
+    public static int[] perkColor = new int[] { 0xFFE0566A, 0xFFFF9A4A, 0xFF8AB4D8, 0xFFC8325A, 0xFFFFE08A, 0xFFFF8AC8, 0xFFFFB25A, 0xFF7AD08A, 0xFFC8E05A, 0xFF8EC8FF };
+    public const int PerkCount = 10;
+
+    // ---------------------------------------------------------------- 事件
+    public const int EventCount = 10;
+    public static string EvName(int i) {
+        string[] a = new string[] {
+            Tr.T("ev.0.name", "古老祭坛"),
+            Tr.T("ev.1.name", "许愿泉"),
+            Tr.T("ev.2.name", "受伤的冒险者"),
+            Tr.T("ev.3.name", "骷髅赌徒"),
+            Tr.T("ev.4.name", "诅咒宝箱"),
+            Tr.T("ev.5.name", "遗忘书架"),
+            Tr.T("ev.6.name", "蘑菇圈"),
+            Tr.T("ev.7.name", "流浪铁匠"),
+            Tr.T("ev.8.name", "灵魂商人"),
+            Tr.T("ev.9.name", "沉睡的守卫") };
+        return a[i];
+    }
+    public static string EvText(int i) {
+        string[] a = new string[] {
+            Tr.T("ev.0.text", "石台上刻满符文，中央的凹槽里残留着干涸的血迹。"),
+            Tr.T("ev.1.text", "泉水泛着微光，池底铺满了前人投下的硬币。"),
+            Tr.T("ev.2.text", "一位冒险者靠墙喘息：“行行好……给我一瓶药吧。”"),
+            Tr.T("ev.3.text", "骷髅敲着骰盅：“来一把？赢了翻倍，输了归我。”"),
+            Tr.T("ev.4.text", "宝箱上缠着黑色锁链，靠近时耳边响起低语。"),
+            Tr.T("ev.5.text", "书架上的典籍大多已腐朽，只剩几本还能翻开。"),
+            Tr.T("ev.6.text", "一圈发光的蘑菇，看起来……也许能吃？"),
+            Tr.T("ev.7.text", "铁匠在火堆旁敲打：“给点金子，帮你磨磨家伙。”"),
+            Tr.T("ev.8.text", "披斗篷的身影伸出手：“用一点生命，换一点力量。”"),
+            Tr.T("ev.9.text", "一名骸骨守卫倚着长矛打盹，身后的箱子闪着光。") };
+        return a[i];
+    }
+    public static string EvA(int i) {
+        string[] a = new string[] {
+            Tr.T("ev.0.a", "献血（-25% 生命，换一件遗物）"),
+            Tr.T("ev.1.a", "投 20 金币许愿"),
+            Tr.T("ev.2.a", "给他一瓶药水"),
+            Tr.T("ev.3.a", "押 30 金币"),
+            Tr.T("ev.4.a", "打开（遗物，但本层敌人攻击 +1）"),
+            Tr.T("ev.5.a", "研读典籍（+25 经验）"),
+            Tr.T("ev.6.a", "吃下蘑菇"),
+            Tr.T("ev.7.a", "支付 40 金币：攻击 +1"),
+            Tr.T("ev.8.a", "献出 6 点生命上限：攻击 +2"),
+            Tr.T("ev.9.a", "悄悄拿走宝物") };
+        return a[i];
+    }
+    public static string EvB(int i) {
+        string[] a = new string[] {
+            Tr.T("ev.0.b", "离开"),
+            Tr.T("ev.1.b", "离开"),
+            Tr.T("ev.2.b", "拒绝"),
+            Tr.T("ev.3.b", "不赌"),
+            Tr.T("ev.4.b", "离开"),
+            Tr.T("ev.5.b", "抄下地图（显出本层）"),
+            Tr.T("ev.6.b", "离开"),
+            Tr.T("ev.7.b", "支付 40 金币：防御 +1"),
+            Tr.T("ev.8.b", "离开"),
+            Tr.T("ev.9.b", "离开") };
+        return a[i];
+    }
+
+    // ---------------------------------------------------------------- 成就
+    static List<AchDef> achs;
+    public static List<AchDef> Achs() {
+        if (Data.achs != null) { return Data.achs; }
+        List<AchDef> a = new List<AchDef>();
+        a.Add(new AchDef(0, Tr.T("ach.0.name", "初入地底"), Tr.T("ach.0.desc", "完成 1 次探险"), "runs", 1));
+        a.Add(new AchDef(1, Tr.T("ach.1.name", "老练探险家"), Tr.T("ach.1.desc", "完成 15 次探险"), "runs", 15));
+        a.Add(new AchDef(2, Tr.T("ach.2.name", "屠戮者"), Tr.T("ach.2.desc", "累计击败 150 个敌人"), "kills", 150));
+        a.Add(new AchDef(3, Tr.T("ach.3.name", "千人斩"), Tr.T("ach.3.desc", "累计击败 1000 个敌人"), "kills", 1000));
+        a.Add(new AchDef(4, Tr.T("ach.4.name", "沼泽来客"), Tr.T("ach.4.desc", "抵达第 5 层"), "maxDepth", 5));
+        a.Add(new AchDef(5, Tr.T("ach.5.name", "深渊之底"), Tr.T("ach.5.desc", "抵达第 10 层"), "maxDepth", 10));
+        a.Add(new AchDef(6, Tr.T("ach.6.name", "菌母克星"), Tr.T("ach.6.desc", "击败菌母"), "sporeKills", 1));
+        a.Add(new AchDef(7, Tr.T("ach.7.name", "重见天日"), Tr.T("ach.7.desc", "通关一次"), "wins", 1));
+        a.Add(new AchDef(8, Tr.T("ach.8.name", "四象归一"), Tr.T("ach.8.desc", "用四个职业各通关一次"), "classWins", 4));
+        a.Add(new AchDef(9, Tr.T("ach.9.name", "精英猎手"), Tr.T("ach.9.desc", "累计击败 30 个精英或守关者"), "elites", 30));
+        a.Add(new AchDef(10, Tr.T("ach.10.name", "寻宝人"), Tr.T("ach.10.desc", "发现 8 个密室"), "secrets", 8));
+        a.Add(new AchDef(11, Tr.T("ach.11.name", "好奇心"), Tr.T("ach.11.desc", "完成 20 次事件"), "events", 20));
+        a.Add(new AchDef(12, Tr.T("ach.12.name", "开箱狂"), Tr.T("ach.12.desc", "打开 50 个宝箱"), "chests", 50));
+        a.Add(new AchDef(13, Tr.T("ach.13.name", "收藏家"), Tr.T("ach.13.desc", "单局持有 10 件遗物"), "maxRelics", 10));
+        a.Add(new AchDef(14, Tr.T("ach.14.name", "富可敌国"), Tr.T("ach.14.desc", "单局持有 600 金币"), "maxGold", 600));
+        a.Add(new AchDef(15, Tr.T("ach.15.name", "爆破狂人"), Tr.T("ach.15.desc", "累计使用 30 次火药弹或投弹"), "bombs", 30));
+        a.Add(new AchDef(16, Tr.T("ach.16.name", "药罐子"), Tr.T("ach.16.desc", "累计饮用 50 瓶药水"), "potions", 50));
+        a.Add(new AchDef(17, Tr.T("ach.17.name", "苦行僧"), Tr.T("ach.17.desc", "一次药水都不喝通关"), "noPotionWin", 1));
+        a.Add(new AchDef(18, Tr.T("ach.18.name", "疾行者"), Tr.T("ach.18.desc", "3000 回合内通关"), "fastWin", 1));
+        a.Add(new AchDef(19, Tr.T("ach.19.name", "攀登者"), Tr.T("ach.19.desc", "通关深渊难度 3"), "maxAscWon", 3));
+        a.Add(new AchDef(20, Tr.T("ach.20.name", "深渊行者"), Tr.T("ach.20.desc", "通关深渊难度 10"), "maxAscWon", 10));
+        a.Add(new AchDef(21, Tr.T("ach.21.name", "每日一探"), Tr.T("ach.21.desc", "完成 5 次今日挑战"), "dailies", 5));
+        a.Add(new AchDef(22, Tr.T("ach.22.name", "身经百战"), Tr.T("ach.22.desc", "单局达到 15 级"), "maxLevel", 15));
+        a.Add(new AchDef(23, Tr.T("ach.23.name", "灵魂收集者"), Tr.T("ach.23.desc", "累计获得 500 灵魂碎片"), "shardsTotal", 500));
+        a.Add(new AchDef(24, Tr.T("ach.24.name", "铁脚板"), Tr.T("ach.24.desc", "累计踩中 20 次陷阱"), "traps", 20));
+        a.Add(new AchDef(25, Tr.T("ach.25.name", "商会贵宾"), Tr.T("ach.25.desc", "在商店累计消费 1500 金币"), "spent", 1500));
+        a.Add(new AchDef(26, Tr.T("ach.26.name", "守关终结者"), Tr.T("ach.26.desc", "单局击败 10 名守关者"), "maxGuardians", 10));
+        a.Add(new AchDef(27, Tr.T("ach.27.name", "图鉴学者"), Tr.T("ach.27.desc", "在图鉴中发现 40 件遗物"), "relicsSeen", 40));
+        Data.achs = a;
+        return a;
+    }
+
+    // ---------------------------------------------------------------- 深渊难度（叠加）
+    public const int MaxAsc = 10;
+    public static string AscDesc(int i) {
+        string[] a = new string[] {
+            Tr.T("asc.0", "标准难度"),
+            Tr.T("asc.1", "敌人生命 +10%"),
+            Tr.T("asc.2", "精英出现率翻倍"),
+            Tr.T("asc.3", "药水掉落减少"),
+            Tr.T("asc.4", "守关者攻击 +2"),
+            Tr.T("asc.5", "商店价格 +30%"),
+            Tr.T("asc.6", "起始生命 -5"),
+            Tr.T("asc.7", "陷阱翻倍且伤害 +2"),
+            Tr.T("asc.8", "敌人攻击 +1"),
+            Tr.T("asc.9", "下潜不再回复生命"),
+            Tr.T("asc.10", "首领生命 +30% 且更早狂暴") };
+        return a[i];
+    }
+
+    // ---------------------------------------------------------------- 营地（局外成长）
+    public static string CampName(int i) {
+        string[] a = new string[] {
+            Tr.T("camp.0.name", "坚韧"),
+            Tr.T("camp.1.name", "锋锐"),
+            Tr.T("camp.2.name", "行囊"),
+            Tr.T("camp.3.name", "财运"),
+            Tr.T("camp.4.name", "传承") };
+        return a[i];
+    }
+    public static string CampDesc(int i) {
+        string[] a = new string[] {
+            Tr.T("camp.0.desc", "起始生命 +4"),
+            Tr.T("camp.1.desc", "起始攻击 +1"),
+            Tr.T("camp.2.desc", "开局多带 1 瓶治疗药水"),
+            Tr.T("camp.3.desc", "拾取金币 +10%"),
+            Tr.T("camp.4.desc", "开局获得一件随机普通遗物") };
+        return a[i];
+    }
+    public static int[] campMax = new int[] { 5, 2, 2, 3, 1 };
+    public static int[] campBase = new int[] { 12, 40, 18, 15, 70 };
+
+    public static string BiomeName(int d) {
+        string[] n = new string[] { Tr.T("biome.0", "苔藓洞窟"), Tr.T("biome.1", "白骨墓窟"), Tr.T("biome.2", "菌光沼泽"), Tr.T("biome.3", "熔火深渊"), Tr.T("biome.4", "虚空回廊") };
+        return n[Data.Biome(d)];
+    }
+    public static int Biome(int d) { int b = (d - 1) / 2; return b < 0 ? 0 : (b > 4 ? 4 : b); }
+}

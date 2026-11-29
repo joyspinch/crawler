@@ -1,0 +1,244 @@
+using System;
+using System.IO;
+using System.Media;
+using System.Collections.Generic;
+using Kit;
+
+// 地底爬行 · 程序化音效与地牢配乐（启动时合成 WAV 到临时目录）。
+// 通用按钮/金币/胜负音沿用 Kit.Sfx；这里补地牢专属的。
+public class CrSound {
+    const int Rate = 22050;
+    static bool ok;
+    static AudioClip cStep; static AudioClip cHit; static AudioClip cCrit; static AudioClip cHurt; static AudioClip cKill;
+    static AudioClip cPotion; static AudioClip cDescend; static AudioClip cLevel; static AudioClip cBump; static AudioClip cBolt;
+    static AudioClip cChest; static AudioClip cTrap; static AudioClip cPick; static AudioClip cRoar;
+    static AudioClip music;
+    static AudioVoice musicVoice;
+    static KRng rng;
+
+    public static void Init() {
+        if (!Audio.IsOpen()) { return; }
+        CrSound.rng = new KRng(777);
+        string dir = Path.Combine(Path.GetTempPath(), "zan-crawler-sfx-v2");
+        if (!Directory.Exists(dir)) { Directory.CreateDirectory(dir); }
+        CrSound.cStep = CrSound.Make(dir, "step", CrSound.Knock(0.06, 180, 0.25));
+        CrSound.cBump = CrSound.Make(dir, "bump", CrSound.Knock(0.1, 90, 0.5));
+        CrSound.cHit = CrSound.Make(dir, "hit", CrSound.Slash(0.16, 1.0));
+        CrSound.cCrit = CrSound.Make(dir, "crit", CrSound.Slash(0.26, 1.5));
+        CrSound.cHurt = CrSound.Make(dir, "hurt", CrSound.Sweep(320, 90, 0.22, 0.7, true));
+        CrSound.cKill = CrSound.Make(dir, "kill", CrSound.Sweep(500, 1400, 0.18, 0.5, false));
+        CrSound.cPotion = CrSound.Make(dir, "potion", CrSound.Bubbles(0.45));
+        CrSound.cDescend = CrSound.Make(dir, "descend", CrSound.Sweep(600, 120, 0.9, 0.5, false));
+        CrSound.cLevel = CrSound.Make(dir, "level", CrSound.Arp(new double[] { 440, 554.4, 659.3, 880, 1108.7 }, 0.07, 1.1));
+        CrSound.cBolt = CrSound.Make(dir, "bolt", CrSound.Sweep(1400, 300, 0.25, 0.4, true));
+        CrSound.cChest = CrSound.Make(dir, "chest", CrSound.Arp(new double[] { 523.3, 784, 1046.5 }, 0.06, 0.7));
+        CrSound.cTrap = CrSound.Make(dir, "trap", CrSound.Slash(0.2, 0.8));
+        CrSound.cPick = CrSound.Make(dir, "pick", CrSound.Arp(new double[] { 880, 1318.5 }, 0.05, 0.3));
+        CrSound.cRoar = CrSound.Make(dir, "roar", CrSound.Sweep(110, 55, 1.2, 0.9, true));
+        CrSound.music = CrSound.Make(dir, "music", CrSound.Music());
+        CrSound.ok = true;
+    }
+
+    static AudioClip Make(string dir, string name, float[] pcm) {
+        string path = Path.Combine(dir, name + ".wav");
+        File.WriteAllBytes(path, CrSound.Wav(pcm));
+        return AudioClip.LoadWav(path);
+    }
+    static void P(AudioClip c, double g) {
+        if (!CrSound.ok || c == null || !c.IsValid() || Sfx.Muted()) { return; }
+        c.Play(g * Sfx.sfxGain, 0);
+    }
+    public static void Step() { CrSound.P(CrSound.cStep, 0.35); }
+    public static void Bump() { CrSound.P(CrSound.cBump, 0.5); }
+    public static void Hit(bool crit) { CrSound.P(crit ? CrSound.cCrit : CrSound.cHit, 0.7); }
+    public static void Hurt() { CrSound.P(CrSound.cHurt, 0.7); }
+    public static void Kill() { CrSound.P(CrSound.cKill, 0.55); }
+    public static void Potion() { CrSound.P(CrSound.cPotion, 0.6); }
+    public static void Descend() { CrSound.P(CrSound.cDescend, 0.6); }
+    public static void Level() { CrSound.P(CrSound.cLevel, 0.6); }
+    public static void Bolt() { CrSound.P(CrSound.cBolt, 0.5); }
+    public static void Chest() { CrSound.P(CrSound.cChest, 0.6); }
+    public static void Trap() { CrSound.P(CrSound.cTrap, 0.7); }
+    public static void Pick() { CrSound.P(CrSound.cPick, 0.5); }
+    public static void Roar() { CrSound.P(CrSound.cRoar, 0.9); }
+    public static double musicVol = 0.8;
+    public static void StartMusic() {
+        if (!CrSound.ok || CrSound.musicVoice != null) { return; }
+        CrSound.musicVoice = CrSound.music.PlayLooping(0.32 * CrSound.musicVol);
+    }
+    public static void SetMusic(double v) {
+        CrSound.musicVol = v;
+        if (CrSound.musicVoice != null) { CrSound.musicVoice.SetGain(0.32 * v); }
+    }
+
+    // ---------------- 合成 ----------------
+    static float[] Buf(double sec) { return new float[(int)(sec * Rate)]; }
+    static double Tanh(double x) {
+        if (x > 9) { return 1; }
+        if (x < -9) { return -1; }
+        double e = Math.Exp(2 * x);
+        return (e - 1) / (e + 1);
+    }
+    static float[] Knock(double sec, double f, double amp) {
+        float[] b = CrSound.Buf(sec);
+        double lp = 0;
+        for (int i = 0; i < b.Length; i = i + 1) {
+            double t = (double)i / Rate;
+            double n = CrSound.rng.Unit() * 2 - 1;
+            lp = lp + (n - lp) * 0.2;
+            double body = Math.Sin(2 * Math.PI * f * t) * Math.Exp(-t * 50);
+            b[i] = (float)((body * 0.8 + lp * Math.Exp(-t * 80)) * amp);
+        }
+        return b;
+    }
+    static float[] Slash(double sec, double amp) {
+        float[] b = CrSound.Buf(sec);
+        double lp = 0; double hp = 0;
+        for (int i = 0; i < b.Length; i = i + 1) {
+            double t = (double)i / Rate;
+            double n = CrSound.rng.Unit() * 2 - 1;
+            lp = lp + (n - lp) * (0.5 - 0.4 * t / sec);
+            hp = n - lp;
+            double env = Math.Exp(-t * 18);
+            double thump = Math.Sin(2 * Math.PI * (160 * Math.Exp(-t * 20) + 60) * t) * Math.Exp(-t * 25);
+            b[i] = (float)(CrSound.Tanh((hp * 0.6 * env + thump * 0.9) * 1.5) * 0.6 * amp);
+        }
+        return b;
+    }
+    static float[] Sweep(double f0, double f1, double sec, double amp, bool square) {
+        float[] b = CrSound.Buf(sec);
+        double ph = 0;
+        for (int i = 0; i < b.Length; i = i + 1) {
+            double t = (double)i / Rate;
+            double u = t / sec;
+            double f = f0 * Math.Pow(f1 / f0, u);
+            ph = ph + 2 * Math.PI * f / Rate;
+            double v = Math.Sin(ph);
+            if (square) { v = CrSound.Tanh(v * 3) * 0.7; }
+            double env = Math.Min(1, t * 200) * Math.Pow(1 - u, 1.5);
+            b[i] = (float)(v * env * amp * 0.5);
+        }
+        return b;
+    }
+    static float[] Bubbles(double sec) {
+        float[] b = CrSound.Buf(sec);
+        double ph = 0;
+        for (int i = 0; i < b.Length; i = i + 1) {
+            double t = (double)i / Rate;
+            double k = (t * 14) - Math.Floor(t * 14);
+            double f = 300 + 900 * k + 400 * t;
+            ph = ph + 2 * Math.PI * f / Rate;
+            double env = Math.Exp(-k * 6) * (1 - t / sec);
+            b[i] = (float)(Math.Sin(ph) * env * 0.35);
+        }
+        return b;
+    }
+    static float[] Arp(double[] fs, double step, double sec) {
+        float[] b = CrSound.Buf(sec);
+        for (int k = 0; k < fs.Length; k = k + 1) {
+            int off = (int)(k * step * Rate);
+            for (int i = off; i < b.Length; i = i + 1) {
+                double t = (double)(i - off) / Rate;
+                double v = Math.Sin(2 * Math.PI * fs[k] * t) + 0.3 * Math.Sin(4 * Math.PI * fs[k] * t);
+                b[i] = b[i] + (float)(v * Math.Exp(-t * 6) * 0.18);
+            }
+        }
+        return b;
+    }
+    static float[] Pluck(double f, double sec, double amp) {
+        float[] b = CrSound.Buf(sec);
+        int n = (int)(Rate / f);
+        if (n < 2) { n = 2; }
+        double[] ring = new double[n];
+        for (int i = 0; i < n; i = i + 1) { ring[i] = CrSound.rng.Unit() * 2 - 1; }
+        int idx = 0;
+        for (int i = 0; i < b.Length; i = i + 1) {
+            double cur = ring[idx];
+            int nx = idx + 1;
+            if (nx >= n) { nx = 0; }
+            ring[idx] = 0.5 * (cur + ring[nx]) * 0.994;
+            idx = nx;
+            b[i] = (float)(cur * amp);
+        }
+        return b;
+    }
+    static void Mix(float[] dst, float[] src, double at, double gain) {
+        int off = (int)(at * Rate);
+        for (int i = 0; i < src.Length; i = i + 1) {
+            int j = off + i;
+            if (j >= dst.Length) { j = j - dst.Length; }
+            if (j < 0 || j >= dst.Length) { continue; }
+            dst[j] = dst[j] + (float)(src[i] * gain);
+        }
+    }
+    // 地牢配乐：D 小调持续低音 pad + 稀疏的竖琴拨弦 + 远处水滴
+    static float[] Music() {
+        double bpm = 66;
+        double beat = 60.0 / bpm;
+        int bars = 8;
+        double sec = bars * 4 * beat;
+        float[] b = CrSound.Buf(sec);
+        double[] roots = new double[] { 73.42, 73.42, 58.27, 58.27, 65.41, 65.41, 55.0, 55.0 };
+        // pad：根音 + 五度 + 八度，慢颤音
+        for (int i = 0; i < b.Length; i = i + 1) {
+            double t = (double)i / Rate;
+            int bar = (int)(t / (4 * beat));
+            if (bar >= bars) { bar = bars - 1; }
+            double f = roots[bar];
+            double trem = 0.75 + 0.25 * Math.Sin(2 * Math.PI * 0.25 * t);
+            double v = Math.Sin(2 * Math.PI * f * t) * 0.5 + Math.Sin(2 * Math.PI * f * 1.5 * t) * 0.22 + Math.Sin(2 * Math.PI * f * 2 * t) * 0.15;
+            b[i] = (float)(v * 0.16 * trem);
+        }
+        double[] sc = new double[] { 293.66, 349.23, 392.0, 440.0, 466.16, 523.25, 587.33, 698.46 };
+        int[] mel = new int[] {
+            0, -1, 2, -1, 3, -1, -1, -1,
+            4, -1, 3, -1, 2, -1, -1, -1,
+            1, -1, 2, -1, 4, -1, 5, -1,
+            3, -1, -1, -1, -1, -1, -1, -1,
+            0, -1, 2, -1, 3, -1, 5, -1,
+            6, -1, 5, -1, 4, -1, -1, -1,
+            3, -1, 2, -1, 1, -1, 2, -1,
+            0, -1, -1, -1, -1, -1, -1, -1 };
+        for (int k = 0; k < mel.Length; k = k + 1) {
+            if (mel[k] < 0) { continue; }
+            double at = k * beat / 2;
+            float[] p = CrSound.Pluck(sc[mel[k]], 2.2, 0.32);
+            CrSound.Mix(b, p, at, 0.5);
+            CrSound.Mix(b, p, at + beat * 1.5, 0.15);
+        }
+        // 水滴
+        for (int k = 0; k < 6; k = k + 1) {
+            double at = (k * 5.3 + 1.7) % sec;
+            float[] d = CrSound.Sweep(1800, 900, 0.12, 0.25, false);
+            CrSound.Mix(b, d, at, 0.5);
+            CrSound.Mix(b, d, at + 0.35, 0.15);
+        }
+        int fade = Rate / 20;
+        for (int i = 0; i < fade; i = i + 1) {
+            double g = (double)i / fade;
+            b[i] = (float)(b[i] * g);
+            b[b.Length - 1 - i] = (float)(b[b.Length - 1 - i] * g);
+        }
+        return b;
+    }
+
+    static byte[] Wav(float[] pcm) {
+        int n = pcm.Length;
+        byte[] d = new byte[44 + n * 2];
+        CrSound.Str(d, 0, "RIFF"); CrSound.I32(d, 4, 36 + n * 2); CrSound.Str(d, 8, "WAVE"); CrSound.Str(d, 12, "fmt ");
+        CrSound.I32(d, 16, 16); CrSound.I16(d, 20, 1); CrSound.I16(d, 22, 1); CrSound.I32(d, 24, Rate); CrSound.I32(d, 28, Rate * 2);
+        CrSound.I16(d, 32, 2); CrSound.I16(d, 34, 16); CrSound.Str(d, 36, "data"); CrSound.I32(d, 40, n * 2);
+        for (int i = 0; i < n; i = i + 1) {
+            double v = pcm[i];
+            if (v > 1) { v = 1; }
+            if (v < -1) { v = -1; }
+            int s = (int)(v * 32000);
+            d[44 + i * 2] = (byte)(s & 255);
+            d[45 + i * 2] = (byte)((s >> 8) & 255);
+        }
+        return d;
+    }
+    static void Str(byte[] d, int at, string s) { for (int i = 0; i < 4; i = i + 1) { d[at + i] = (byte)s[i]; } }
+    static void I32(byte[] d, int at, int v) { d[at] = (byte)(v & 255); d[at + 1] = (byte)((v >> 8) & 255); d[at + 2] = (byte)((v >> 16) & 255); d[at + 3] = (byte)((v >> 24) & 255); }
+    static void I16(byte[] d, int at, int v) { d[at] = (byte)(v & 255); d[at + 1] = (byte)((v >> 8) & 255); }
+}

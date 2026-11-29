@@ -1,0 +1,162 @@
+using System;
+using System.Collections.Generic;
+using Kit;
+
+// 地底爬行 · 局外档案：统计、成就、营地升级、职业解锁、图鉴、设置。
+public class CrMeta {
+    public Store store;
+    public List<int> newlyUnlocked;    // 本次刚解锁的成就（给界面弹提示）
+
+    static string[] statKeys = new string[] { "runs", "kills", "maxDepth", "sporeKills", "wins", "classWinsMask", "elites", "secrets", "events",
+        "chests", "maxRelics", "maxGold", "bombs", "potions", "noPotionWin", "fastWin", "maxAscWon", "dailies", "maxLevel", "shardsTotal",
+        "traps", "spent", "maxGuardians", "shards", "bestScore", "dailyDay", "dailyBest", "hints", "tutDone", "music", "sfx", "lastClass",
+        "lastAsc", "camp0", "camp1", "camp2", "camp3", "camp4", "ach", "seenMob", "seenRelic", "seenItem", "run", "runDaily", "wardenKills" };
+
+    public CrMeta(string profile) {
+        this.store = new Store("zan-crawler", profile);
+        this.newlyUnlocked = new List<int>();
+    }
+
+    public int Get(string k) { return this.store.GetInt(k, k == "music" || k == "sfx" ? 8 : (k == "maxAscWon" ? -1 : 0)); }
+    public void Set(string k, int v) { this.store.SetInt(k, v); }
+    public void Add(string k, int v) { this.Set(k, this.Get(k) + v); }
+    public void Max(string k, int v) { if (v > this.Get(k)) { this.Set(k, v); } }
+    public void Save() { this.store.Save(); }
+
+    static int Bits(int m) { int n = 0; for (int i = 0; i < 31; i = i + 1) { if ((m & (1 << i)) != 0) { n = n + 1; } } return n; }
+
+    public int Stat(string k) {
+        if (k == "classWins") { return CrMeta.Bits(this.Get("classWinsMask")); }
+        if (k == "relicsSeen") { return this.SeenCount("seenRelic"); }
+        return this.Get(k);
+    }
+
+    // ---------------------------------------------------------------- 图鉴（0/1 字符串）
+    public bool Seen(string key, int i) {
+        string s = this.store.Get(key, "");
+        return i < s.Length && s.Substring(i, 1) == "1";
+    }
+    public int SeenCount(string key) {
+        string s = this.store.Get(key, "");
+        int n = 0;
+        for (int i = 0; i < s.Length; i = i + 1) { if (s.Substring(i, 1) == "1") { n = n + 1; } }
+        return n;
+    }
+    void MergeSeen(string key, bool[] arr) {
+        string s = this.store.Get(key, "");
+        string r = "";
+        for (int i = 0; i < arr.Length; i = i + 1) {
+            bool v = arr[i] || (i < s.Length && s.Substring(i, 1) == "1");
+            r = r + (v ? "1" : "0");
+        }
+        this.store.Set(key, r);
+    }
+
+    // ---------------------------------------------------------------- 成就
+    public bool AchDone(int id) {
+        string s = this.store.Get("ach", "");
+        return id < s.Length && s.Substring(id, 1) == "1";
+    }
+    public int AchCount() { int n = 0; for (int i = 0; i < Data.Achs().Count; i = i + 1) { if (this.AchDone(i)) { n = n + 1; } } return n; }
+    public double AchProgress(int id) {
+        AchDef a = Data.Achs()[id];
+        double v = this.Stat(a.stat);
+        if (a.stat == "maxAscWon") { v = v < 0 ? 0 : v; }
+        return Math.Min(1.0, v / a.target);
+    }
+    public void CheckAchs() {
+        List<AchDef> all = Data.Achs();
+        string s = this.store.Get("ach", "");
+        while (s.Length < all.Count) { s = s + "0"; }
+        string r = "";
+        for (int i = 0; i < all.Count; i = i + 1) {
+            bool done = s.Substring(i, 1) == "1";
+            if (!done && this.Stat(all[i].stat) >= all[i].target) { done = true; this.newlyUnlocked.Add(i); }
+            r = r + (done ? "1" : "0");
+        }
+        this.store.Set("ach", r);
+    }
+
+    // ---------------------------------------------------------------- 解锁
+    public bool ClassUnlocked(int c) {
+        if (c == 0) { return true; }
+        if (c == 1) { return this.Get("maxDepth") >= 4; }
+        if (c == 2) { return this.Get("kills") >= 80; }
+        return this.Get("sporeKills") >= 1;
+    }
+    public string ClassProgress(int c) {
+        if (c == 1) { return Tr.F("unlock.prog1", "最深 {0} / 4 层", Convert.ToString(this.Get("maxDepth"))); }
+        if (c == 2) { return Tr.F("unlock.prog2", "击杀 {0} / 80", Convert.ToString(Math.Min(80, this.Get("kills")))); }
+        if (c == 3) { return Tr.F("unlock.prog3", "菌母 {0} / 1", Convert.ToString(Math.Min(1, this.Get("sporeKills")))); }
+        return "";
+    }
+    public int MaxAscUnlocked() { return Math.Min(Data.MaxAsc, this.Get("maxAscWon") + 1); }
+    public int CampLevel(int i) { return this.Get("camp" + Convert.ToString(i)); }
+    public int CampCost(int i) { return Data.campBase[i] * (this.CampLevel(i) + 1); }
+    public bool BuyCamp(int i) {
+        if (this.CampLevel(i) >= Data.campMax[i]) { return false; }
+        int c = this.CampCost(i);
+        if (this.Get("shards") < c) { return false; }
+        this.Add("shards", -c);
+        this.Add("camp" + Convert.ToString(i), 1);
+        this.Save();
+        return true;
+    }
+    public void ApplyCamp(World w) {
+        w.campHp = this.CampLevel(0); w.campAtk = this.CampLevel(1); w.campPotion = this.CampLevel(2);
+        w.campGold = this.CampLevel(3); w.campRelic = this.CampLevel(4);
+    }
+
+    // ---------------------------------------------------------------- 进度同步
+    // 楼层切换时：只更新「最大值」类统计（不会重复累加）
+    public void Progress(World w) {
+        this.Max("maxDepth", w.depth);
+        this.Max("maxRelics", w.relics.Count);
+        this.Max("maxGold", w.maxGoldHeld);
+        this.Max("maxLevel", w.level);
+        this.Max("maxGuardians", w.guardians);
+        this.MergeSeen("seenMob", w.seenMob);
+        this.MergeSeen("seenRelic", w.seenRelic);
+        this.MergeSeen("seenItem", w.seenItem);
+        this.CheckAchs();
+        this.Save();
+    }
+
+    // 一局结束：累计型统计入账，返回获得的灵魂碎片
+    public int Finish(World w, bool daily) {
+        this.Add("runs", 1);
+        this.Add("kills", w.kills);
+        this.Add("sporeKills", w.sporeKills);
+        this.Add("wardenKills", w.wardenKills);
+        this.Add("elites", w.elites);
+        this.Add("secrets", w.secrets);
+        this.Add("events", w.eventsDone);
+        this.Add("chests", w.chests);
+        this.Add("bombs", w.bombsUsed);
+        this.Add("potions", w.potionsUsed);
+        this.Add("traps", w.trapsHit);
+        this.Add("spent", w.spent);
+        if (w.won) {
+            this.Add("wins", 1);
+            this.Set("classWinsMask", this.Get("classWinsMask") | (1 << w.cls));
+            if (w.asc >= 0) { this.Max("maxAscWon", w.asc); }
+            if (w.potionsUsed == 0) { this.Set("noPotionWin", 1); }
+            if (w.turns <= 3000) { this.Set("fastWin", 1); }
+        }
+        if (daily) { this.Add("dailies", 1); }
+        int sh = w.Shards();
+        this.Add("shards", sh);
+        this.Add("shardsTotal", sh);
+        this.Store_Run("");
+        this.Progress(w);
+        return sh;
+    }
+    public void Store_Run(string s) { this.store.Set("run", s); }
+
+    // 两步确认后的重置：所有键清回默认
+    public void Reset() {
+        for (int i = 0; i < CrMeta.statKeys.Length; i = i + 1) { this.store.Set(CrMeta.statKeys[i], ""); }
+        this.store.Set("music", "8"); this.store.Set("sfx", "8");
+        this.Save();
+    }
+}

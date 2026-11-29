@@ -1,3 +1,5 @@
+> ⚠️ 本文描述的是 v1（旧版）。v2 已原创化重写，现行说明见 [README.md](README.md)，旧源码在 `legacy/src-v1/`。
+
 # 地底爬行 · CRAWLER —— 回合制 Roguelike 地牢探索
 
 > 仓库外的独立项目。素材清单见 [`client/ASSETS.md`](client/ASSETS.md)；

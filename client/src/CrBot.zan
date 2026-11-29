@@ -1,0 +1,324 @@
+using System;
+using System.Collections.Generic;
+using Kit;
+
+// 地底爬行 · 自动玩家：无界面跑完整局，用于数值验证（CR_SIM=局数）。
+public class CrBot {
+    static bool dumped;
+    World w;
+    int[] dist;
+    List<int> shopsVisited;
+    int floorTurns;
+    public int stuck;
+
+    public CrBot(World w) {
+        this.w = w;
+        this.dist = new int[World.W * World.H];
+        this.shopsVisited = new List<int>();
+    }
+
+    bool Passable(int x, int y) {
+        World w = this.w;
+        if (!w.Walkable(x, y)) { return false; }
+        if (w.MobAt(x, y) != null) { return false; }
+        if (w.At(x, y) == Tile.Sealed) { return false; }
+        Loot l = w.LootAt(x, y);
+        if (l != null) {
+            if (l.kind == Loot.Chest || l.kind == Loot.Merchant || l.kind == Loot.Event) { return false; }
+            if (l.kind == Loot.Trap && l.seen) { return false; }
+        }
+        return true;
+    }
+
+    void Bfs() {
+        World w = this.w;
+        int n = World.W * World.H;
+        for (int i = 0; i < n; i = i + 1) { this.dist[i] = 99999; }
+        List<int> q = new List<int>();
+        q.Add(w.py * World.W + w.px);
+        this.dist[w.py * World.W + w.px] = 0;
+        int head = 0;
+        int[] dx = new int[] { 1, -1, 0, 0 };
+        int[] dy = new int[] { 0, 0, 1, -1 };
+        while (head < q.Count) {
+            int c = q[head]; head = head + 1;
+            int cx = c % World.W; int cy = c / World.W;
+            for (int k = 0; k < 4; k = k + 1) {
+                int nx = cx + dx[k]; int ny = cy + dy[k];
+                if (!w.In(nx, ny) || !w.seen[ny * World.W + nx]) { continue; }
+                if (!this.Passable(nx, ny)) { continue; }
+                int ni = ny * World.W + nx;
+                if (this.dist[ni] <= this.dist[c] + 1) { continue; }
+                this.dist[ni] = this.dist[c] + 1;
+                q.Add(ni);
+            }
+        }
+    }
+
+    // 到达目标格（目标本身可不可走都行）的距离，以及第一步方向
+    int Reach(int tx, int ty, out int dir) {
+        dir = -1;
+        int[] dx = new int[] { 1, -1, 0, 0 };
+        int[] dy = new int[] { 0, 0, 1, -1 };
+        int best = 99999; int bx = -1; int by = -1;
+        for (int k = 0; k < 4; k = k + 1) {
+            int nx = tx + dx[k]; int ny = ty + dy[k];
+            if (!this.w.In(nx, ny)) { continue; }
+            int d = this.dist[ny * World.W + nx];
+            if (d < best) { best = d; bx = nx; by = ny; }
+        }
+        if (bx < 0 || best >= 99999) { return 99999; }
+        // 从邻格回溯到与玩家相邻的一格
+        int cx = bx; int cy = by;
+        if (best == 0) {
+            for (int k = 0; k < 4; k = k + 1) { if (this.w.px + dx[k] == tx && this.w.py + dy[k] == ty) { dir = k; } }
+            return 1;
+        }
+        int guard = 0;
+        while (this.dist[cy * World.W + cx] > 1 && guard < 3000) {
+            guard = guard + 1;
+            int cd = this.dist[cy * World.W + cx];
+            bool moved = false;
+            for (int k = 0; k < 4; k = k + 1) {
+                int nx = cx + dx[k]; int ny = cy + dy[k];
+                if (this.w.In(nx, ny) && this.dist[ny * World.W + nx] == cd - 1) { cx = nx; cy = ny; moved = true; break; }
+            }
+            if (!moved) { return 99999; }
+        }
+        for (int k = 0; k < 4; k = k + 1) { if (this.w.px + dx[k] == cx && this.w.py + dy[k] == cy) { dir = k; } }
+        return best + 1;
+    }
+
+    void Move(int dir) {
+        int[] dx = new int[] { 1, -1, 0, 0 };
+        int[] dy = new int[] { 0, 0, 1, -1 };
+        int tx = this.w.px + dx[dir]; int ty = this.w.py + dy[dir];
+        Loot l = this.w.LootAt(tx, ty);
+        if (l != null && l.kind == Loot.Event) { this.DoEvent(l); return; }
+        if (l != null && l.kind == Loot.Merchant) { this.Shop(tx, ty); return; }
+        bool acted = this.w.PlayerMove(dx[dir], dy[dir]);
+        if (!acted) { this.w.Wait(); }
+    }
+
+    void DoEvent(Loot l) {
+        World w = this.w;
+        int id = l.amount;
+        int choice = 1;
+        if (id == 0 && w.hp > w.maxHp * 6 / 10) { choice = 0; }
+        if (id == 1 && w.gold >= 20) { choice = 0; }
+        if (id == 2 && w.EventCanA(2) && this.CountItem(0) >= 2) { choice = 0; }
+        if (id == 4 || id == 5 || id == 9) { choice = 0; }
+        if (id == 6 && w.poison == 0) { choice = 0; }
+        if (id == 7 && w.gold >= 40) { choice = 0; }
+        if (id == 8 && w.maxHp > 40) { choice = 0; }
+        string r = w.DoEvent(l.x, l.y, choice);
+        if (r == "" || choice == 1 && w.EventBIsLeave(id)) { w.DoEvent(l.x, l.y, 1); this.w.loots.Remove(l); }
+    }
+
+    int CountItem(int id) { int n = 0; for (int i = 0; i < this.w.items.Count; i = i + 1) { if (this.w.items[i] == id) { n = n + 1; } } return n; }
+
+    void Shop(int x, int y) {
+        World w = this.w;
+        int key = w.depth * 10000 + y * World.W + x;
+        if (!this.shopsVisited.Contains(key)) {
+            this.shopsVisited.Add(key);
+            if (w.hp < w.maxHp * 6 / 10) { w.BuyHeal(); }
+            for (int pass = 0; pass < 2; pass = pass + 1) {
+                for (int i = 0; i < w.shopStock.Count; i = i + 1) {
+                    int s = w.shopStock[i];
+                    bool want = pass == 0 ? s >= 100 : (s == 0 || s == 11 || s == 12 || s == 2 || s == 1);
+                    if (want) { w.Buy(i); }
+                }
+            }
+        }
+        w.Wait();
+    }
+
+    bool Use(int id) {
+        int i = this.w.items.IndexOf(id);
+        if (i < 0) { return false; }
+        return this.w.UseItem(i);
+    }
+
+    public void Step() {
+        World w = this.w;
+        if (w.pendingLevelUps > 0) {
+            List<int> ps = w.RollPerks();
+            int[] pref = new int[] { 0, 1, 3, 2, 7, 4, 9, 8, 5, 6 };
+            int pick = ps[0];
+            for (int k = 0; k < pref.Length; k = k + 1) { if (ps.Contains(pref[k])) { pick = pref[k]; break; } }
+            w.ApplyPerk(pick);
+            return;
+        }
+        if (w.descendPending) { w.Descend(); this.floorTurns = 0; return; }
+        this.floorTurns = this.floorTurns + 1;
+        if (this.floorTurns > 4000) { this.Dump("floor>4000"); this.stuck = this.stuck + 1; w.dead = true; w.deathBy = "卡住"; return; }
+        // 永久强化立即用
+        if (this.Use(11) || this.Use(12)) { return; }
+        int adj = 0; int near = 0; Mob adjBest = null; bool bigNear = false;
+        for (int i = 0; i < w.mobs.Count; i = i + 1) {
+            Mob m = w.mobs[i];
+            if (m.hp <= 0 || (m.kind == Mob.Mimic && !m.awake)) { continue; }
+            int d = w.Dist(m);
+            if (d == 1) { adj = adj + 1; if (adjBest == null || m.hp < adjBest.hp) { adjBest = m; } }
+            if (d <= 2 && w.Visible(m.x, m.y)) { near = near + 1; }
+            if ((m.boss || m.guardian) && w.Visible(m.x, m.y) && d <= 5) { bigNear = true; }
+        }
+        if (w.hp * 100 < w.maxHp * 40) { if (this.Use(1) || this.Use(0)) { return; } }
+        if ((w.poison > 3 || w.burn > 1) && w.hp * 2 < w.maxHp) { if (this.Use(9) || this.Use(1)) { return; } }
+        if (w.skillCd == 0) {
+            bool want = false;
+            if (w.cls == 0 && near >= 1) { want = true; }
+            if (w.cls == 1 && adj >= 1 && w.shield < 8) { want = true; }
+            if (w.cls == 2 && w.NearestVisible() != null && (near >= 1 || bigNear)) { want = true; }
+            if (w.cls == 3 && (bigNear || adj >= 2)) { want = true; }
+            if (want && w.UseSkill()) { return; }
+        }
+        if (adj >= 2 || bigNear && adj >= 1) { if (this.Use(2) || this.Use(3)) { return; } }
+        if (bigNear) { if (this.Use(6) || this.Use(7) || this.Use(8) || this.Use(13)) { return; } }
+        if (adjBest != null) {
+            int[] dx = new int[] { 1, -1, 0, 0 };
+            int[] dy = new int[] { 0, 0, 1, -1 };
+            for (int k = 0; k < 4; k = k + 1) { if (w.px + dx[k] == adjBest.x && w.py + dy[k] == adjBest.y) { w.PlayerMove(dx[k], dy[k]); return; } }
+        }
+        this.Bfs();
+        int bestD = 99999; int bestDir = -1;
+        bool hunt = w.hp * 100 >= w.maxHp * 45;
+        // 1) 敌人
+        for (int i = 0; i < w.mobs.Count; i = i + 1) {
+            Mob m = w.mobs[i];
+            if (m.hp <= 0 || !w.Visible(m.x, m.y) || (m.kind == Mob.Mimic && !m.awake)) { continue; }
+            if (!hunt && !m.awake) { continue; }
+            if (m.fleeing) { continue; }
+            int dir; int d = this.Reach(m.x, m.y, out dir);
+            if (d < bestD && dir >= 0) { bestD = d; bestDir = dir; }
+        }
+        // 2) 战利品 / 事件 / 商店 / 宝箱
+        for (int i = 0; i < w.loots.Count; i = i + 1) {
+            Loot l = w.loots[i];
+            if (!w.seen[l.y * World.W + l.x] || l.kind == Loot.Trap) { continue; }
+            if (l.kind == Loot.Item && w.items.Count >= w.Slots()) { continue; }
+            if (l.kind == Loot.Merchant && this.shopsVisited.Contains(w.depth * 10000 + l.y * World.W + l.x)) { continue; }
+            int dir; int d = this.Reach(l.x, l.y, out dir);
+            if (d + 3 < bestD && dir >= 0) { bestD = d + 3; bestDir = dir; }
+        }
+        if (w.secretX >= 0 && w.At(w.secretX, w.secretY) == Tile.Cracked && w.seen[w.secretY * World.W + w.secretX]) {
+            int dir; int d = this.Reach(w.secretX, w.secretY, out dir);
+            if (d < bestD && dir >= 0) { bestD = d; bestDir = dir; }
+        }
+        if (bestDir >= 0) { this.Move(bestDir); return; }
+        // 3) 楼梯（已解封）
+        int sx = -1; int sy = -1; bool sealed0 = false;
+        for (int i = 0; i < World.W * World.H; i = i + 1) {
+            if (w.map[i] == Tile.Stairs || w.map[i] == Tile.Altar) { sx = i % World.W; sy = i / World.W; sealed0 = false; }
+            if (w.map[i] == Tile.Sealed && sx < 0) { sx = i % World.W; sy = i / World.W; sealed0 = true; }
+        }
+        // 4) 未探索的边界
+        int fd = 99999; int fdir = -1;
+        int n = World.W * World.H;
+        int[] ddx = new int[] { 1, -1, 0, 0 };
+        int[] ddy = new int[] { 0, 0, 1, -1 };
+        for (int i = 0; i < n; i = i + 1) {
+            if (this.dist[i] >= 99999) { continue; }
+            int x = i % World.W; int y = i / World.W;
+            bool frontier = false;
+            for (int k = 0; k < 4; k = k + 1) {
+                int nx = x + ddx[k]; int ny = y + ddy[k];
+                if (w.In(nx, ny) && !w.seen[ny * World.W + nx] && w.Walkable(nx, ny)) { frontier = true; }
+            }
+            if (frontier && this.dist[i] < fd && this.dist[i] > 0) { int dir; int d = this.Reach(x, y, out dir); if (dir >= 0 && d < fd) { fd = d; fdir = dir; } }
+        }
+        bool explored = fdir < 0 || this.floorTurns > 500;
+        if (sx >= 0 && !sealed0 && (explored || w.hp * 100 < w.maxHp * 50 && this.floorTurns > 150)) {
+            int dir; int d = this.Reach(sx, sy, out dir);
+            if (dir >= 0) { this.Move(dir); return; }
+        }
+        if (fdir >= 0) { this.Move(fdir); return; }
+        // 5) 去找守关者 / 首领（必要时作弊定位）
+        for (int i = 0; i < w.mobs.Count; i = i + 1) {
+            Mob m = w.mobs[i];
+            if (m.hp <= 0 || !(m.guardian || m.boss)) { continue; }
+            if (w.hp * 100 < w.maxHp * 55 && w.hp < 25) { w.Wait(); return; }
+            int dir; int d = this.Reach(m.x, m.y, out dir);
+            if (dir >= 0) { this.Move(dir); return; }
+        }
+        if (sx >= 0 && !sealed0) { int dir; this.Reach(sx, sy, out dir); if (dir >= 0) { this.Move(dir); return; } }
+        if (this.floorTurns > 2500 || w.turns > 20000) { this.Dump("nogoal"); this.stuck = this.stuck + 1; w.dead = true; w.deathBy = "卡住"; return; }
+        w.Wait();
+    }
+
+    void Dump(string why) {
+        if (Environment.GetEnvironmentVariable("CR_SIMV") != "1") { return; }
+        World w = this.w;
+        string g = "";
+        for (int i = 0; i < w.mobs.Count; i = i + 1) { Mob m = w.mobs[i]; if (m.hp > 0 && (m.guardian || m.boss)) { g = g + " G(" + Convert.ToString(m.x) + "," + Convert.ToString(m.y) + " seen=" + (w.seen[m.y * World.W + m.x] ? "y" : "n") + ")"; } }
+        int sealedN = 0; int stairsN = 0;
+        for (int i = 0; i < World.W * World.H; i = i + 1) { if (w.map[i] == Tile.Sealed) { sealedN = sealedN + 1; } if (w.map[i] == Tile.Stairs) { stairsN = stairsN + 1; } }
+        if (!CrBot.dumped) {
+            CrBot.dumped = true;
+            for (int y = 0; y < World.H; y = y + 1) {
+                string row = "";
+                for (int x = 0; x < World.W; x = x + 1) {
+                    int t = w.map[y * World.W + x];
+                    string ch = t == Tile.Wall ? "#" : (t == Tile.Cracked ? "%" : (t == Tile.Sealed ? "S" : (t == Tile.Stairs ? ">" : (t == Tile.Door ? "+" : (t == Tile.Water ? "~" : ".")))));
+                    Loot l = w.LootAt(x, y); if (l != null) { ch = Convert.ToString(l.kind); }
+                    Mob m = w.MobAt(x, y); if (m != null) { ch = m.guardian ? "G" : "m"; }
+                    if (x == w.px && y == w.py) { ch = "@"; }
+                    if (!w.seen[y * World.W + x] && t != Tile.Wall) { ch = ch == "." ? "," : ch; }
+                    row = row + ch;
+                }
+                Console.WriteLine(row);
+            }
+        }
+        Console.WriteLine("  STUCK " + why + " d" + Convert.ToString(w.depth) + " p(" + Convert.ToString(w.px) + "," + Convert.ToString(w.py) + ") hp " + Convert.ToString(w.hp) + "/" + Convert.ToString(w.maxHp) + g + " sealed " + Convert.ToString(sealedN) + " stairs " + Convert.ToString(stairsN) + " ft " + Convert.ToString(this.floorTurns));
+    }
+
+    // ------------------------------------------------------------------ 批量模拟
+    public static void Simulate(int runsPer, int asc) {
+        string[] cn = new string[] { "灯守", "掘墓人", "火药匠", "影行者" };
+        Console.WriteLine("== 地底爬行 平衡模拟：每职业 " + Convert.ToString(runsPer) + " 局，深渊难度 " + Convert.ToString(asc) + " ==");
+        long t0 = DateTime.GetCurrentUnixMilliseconds();
+        for (int cls = 0; cls < 4; cls = cls + 1) {
+            int wins = 0; int depthSum = 0; int turnSum = 0; int relicSum = 0; int stuckN = 0; int levelSum = 0;
+            int[] deathAt = new int[11];
+            List<string> causes = new List<string>(); List<int> causeN = new List<int>();
+            for (int r = 0; r < runsPer; r = r + 1) {
+                World w = new World();
+                w.silent = true;
+                w.NewRun(1000 + r * 7919 + cls * 131, cls, asc);
+                CrBot b = new CrBot(w);
+                int guard = 0;
+                while (!w.dead && !w.won && guard < 30000) {
+                    guard = guard + 1;
+                    b.Step();
+                    w.events.Clear();
+                }
+                if (w.won) { wins = wins + 1; } else {
+                    deathAt[w.depth] = deathAt[w.depth] + 1;
+                    string c = w.deathBy == null || w.deathBy == "" ? "超时" : w.deathBy;
+                    int ci = causes.IndexOf(c);
+                    if (ci < 0) { causes.Add(c); causeN.Add(1); } else { causeN[ci] = causeN[ci] + 1; }
+                }
+                stuckN = stuckN + b.stuck;
+                depthSum = depthSum + w.depth; turnSum = turnSum + w.turns; relicSum = relicSum + w.relics.Count; levelSum = levelSum + w.level;
+            }
+            string line = cn[cls] + "：胜率 " + Convert.ToString(wins * 100 / runsPer) + "% · 平均到达第 " + Convert.ToString(depthSum * 10 / runsPer / 10.0) + " 层 · 平均回合 "
+                + Convert.ToString(turnSum / runsPer) + " · 平均等级 " + Convert.ToString(levelSum * 10 / runsPer / 10.0) + " · 平均遗物 " + Convert.ToString(relicSum * 10 / runsPer / 10.0) + " · 卡住 " + Convert.ToString(stuckN);
+            Console.WriteLine(line);
+            string da = "   阵亡层分布：";
+            for (int d = 1; d <= 10; d = d + 1) { if (deathAt[d] > 0) { da = da + " " + Convert.ToString(d) + "层×" + Convert.ToString(deathAt[d]); } }
+            Console.WriteLine(da);
+            // 前 4 死因
+            string top = "   主要死因：";
+            for (int k = 0; k < 4; k = k + 1) {
+                int bi = -1;
+                for (int i = 0; i < causeN.Count; i = i + 1) { if (causeN[i] > 0 && (bi < 0 || causeN[i] > causeN[bi])) { bi = i; } }
+                if (bi < 0) { break; }
+                top = top + " " + causes[bi] + "×" + Convert.ToString(causeN[bi]);
+                causeN[bi] = 0;
+            }
+            Console.WriteLine(top);
+        }
+        Console.WriteLine("用时 " + Convert.ToString(DateTime.GetCurrentUnixMilliseconds() - t0) + " ms");
+    }
+}

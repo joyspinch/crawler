@@ -1,0 +1,1677 @@
+using System;
+using System.Collections.Generic;
+using Kit;
+
+// 地底爬行 · 世界规则：地图生成、视野、实体、回合推进、道具/遗物/事件/商店。纯逻辑，不画图。
+
+public class Tile {
+    public const int Wall = 0;
+    public const int Floor = 1;
+    public const int Door = 2;
+    public const int Stairs = 3;
+    public const int Water = 4;
+    public const int Altar = 5;    // 终层：击败守望者后出现的归途
+    public const int Cracked = 6;  // 有裂缝的墙：撞开通往密室
+    public const int Sealed = 7;   // 被守关者封印的石阶
+}
+
+public class Mob {
+    public const int Slime = 0; public const int Rat = 1; public const int Bat = 2; public const int Skeleton = 3;
+    public const int Cultist = 4; public const int Golem = 5; public const int Warden = 6; public const int Spider = 7;
+    public const int Shroom = 8; public const int Wraith = 9; public const int Salamander = 10; public const int VoidEye = 11;
+    public const int Thief = 12; public const int Beetle = 13; public const int SporeMother = 14; public const int Mimic = 15;
+
+    public int kind;
+    public int x; public int y;
+    public int hp; public int maxHp; public int atk; public int def; public int xp;
+    public bool awake;
+    public int tick;
+    public bool faceRight;
+    public bool elite; public bool guardian; public bool boss;
+    public int affix = -1; public int affix2 = -1;
+    public int poison; public int burn; public int stun;
+    public int stolen; public bool fleeing; public int fleeT;
+    public bool hitOnce;
+    // 动画
+    public double ax; public double ay;
+    public double moveT = 1;
+    public double lungeX; public double lungeY; public double lungeT = 1;
+    public double hurtT = 1;
+    public double dieT = -1;
+
+    public bool Has(int a) { return this.affix == a || this.affix2 == a; }
+    public string Title() {
+        string n = Data.MobName(this.kind);
+        if (this.boss) { return n; }
+        string p = "";
+        if (this.affix >= 0) { p = Data.AffixName(this.affix); }
+        if (this.affix2 >= 0) { p = Tr.F("mob.affixJoin", "{0}·{1}", p, Data.AffixName(this.affix2)); }
+        if (this.guardian) { return Tr.F("mob.guardianTitle", "{0}{1}（守关者）", p, n); }
+        if (this.elite) { return Tr.F("mob.eliteTitle", "{0}{1}", p, n); }
+        return n;
+    }
+}
+
+public class Loot {
+    public const int Gold = 0;
+    public const int Item = 1;      // amount = 道具 id
+    public const int Relic = 2;     // amount = 遗物 id
+    public const int Chest = 4;
+    public const int Merchant = 5;
+    public const int Trap = 6;      // amount = 0 尖刺 1 毒气 2 警报 3 传送
+    public const int Event = 7;     // amount = 事件 id
+    public int kind; public int x; public int y; public int amount;
+    public bool seen;
+    public double bob;
+}
+
+public class LogLine {
+    public string text; public int color; public double age;
+}
+
+public class Ev {
+    public const int Hit = 0; public const int Hurt = 1; public const int Kill = 2; public const int Pickup = 3; public const int Bump = 4;
+    public const int Step = 5; public const int Descend = 6; public const int LevelUp = 7; public const int Bomb = 8; public const int Bolt = 9;
+    public const int Heal = 10; public const int Miss = 11; public const int Trap = 12; public const int Chest = 13; public const int Summon = 14;
+    public const int Win = 15; public const int Death = 16; public const int Reveal = 17; public const int Relic = 18; public const int Shop = 19;
+    public const int EventRoom = 20; public const int Skill = 21; public const int Shield = 22; public const int Status = 23; public const int Secret = 24;
+    public const int Blink = 25; public const int Revive = 26; public const int Explode = 27; public const int Steal = 28; public const int Freeze = 29;
+    public int kind; public int x; public int y; public int x2; public int y2; public int value; public bool flag; public string text;
+}
+
+public class World {
+    public const int W = 48;
+    public const int H = 32;
+    public const int MaxDepth = 10;
+
+    public int[] map;
+    public bool[] seen;
+    public bool[] vis;
+    public int[] distMap;
+    public List<Mob> mobs;
+    public List<Loot> loots;
+    public List<LogLine> log;
+    public List<Ev> events;
+    public KRng rng;
+    public int seed;
+    public int depth;
+    public int asc;              // 深渊难度 0..10；-1 = 休闲
+    public bool silent;          // 机器人模拟时不写日志
+
+    // 玩家
+    public int cls;
+    public int px; public int py;
+    public bool faceRight = true;
+    public int hp; public int maxHp; public int atk; public int def;
+    public int level; public int xp;
+    public int gold;
+    public int vision; public int crit; public int dodge;
+    public int lifesteal; public int thorns; public int potionBonus; public int bombBonus; public int cdReduce;
+    public int shield; public int poison; public int burn; public int strT; public int ironT; public int invisT;
+    public int skillCd;
+    public List<int> items;
+    public List<int> relics;
+    public List<int> perks;
+    public int pendingLevelUps;
+    public bool dead; public bool won;
+    public string deathBy;
+    public bool descendPending;
+    public bool floorGuard;      // 守护符本层是否已用
+    public bool phoenixUsed;
+    public int steps;
+    public int curse;
+    public int wardenSummon;
+    public int secretX = -1; public int secretY = -1;
+    // 本局统计
+    public int kills; public int turns; public int elites; public int guardians; public int chests; public int secrets;
+    public int eventsDone; public int potionsUsed; public int bombsUsed; public int trapsHit; public int spent;
+    public int sporeKills; public int wardenKills; public int maxGoldHeld;
+    // 图鉴（本局看见的）
+    public bool[] seenMob; public bool[] seenRelic; public bool[] seenItem;
+    // 商店
+    public List<int> shopStock;   // <100 道具；>=100 遗物
+    public List<bool> shopSold;
+    public bool shopHealUsed;
+    // 局外加成（由应用层写入）
+    public int campHp; public int campAtk; public int campPotion; public int campGold; public int campRelic;
+
+    public World() {
+        this.mobs = new List<Mob>(); this.loots = new List<Loot>(); this.log = new List<LogLine>(); this.events = new List<Ev>();
+        this.items = new List<int>(); this.relics = new List<int>(); this.perks = new List<int>();
+        this.shopStock = new List<int>(); this.shopSold = new List<bool>();
+        this.map = new int[W * H]; this.seen = new bool[W * H]; this.vis = new bool[W * H]; this.distMap = new int[W * H];
+        this.seenMob = new bool[Data.MobKinds]; this.seenRelic = new bool[Data.RelicCount]; this.seenItem = new bool[Data.ItemCount];
+        this.rng = new KRng(1);
+    }
+
+    public bool HasRelic(int id) { return this.relics.Contains(id); }
+    public int Slots() { return 6 + (this.HasRelic(40) ? 2 : 0); }
+
+    public void NewRun(int seed, int cls, int asc) {
+        this.seed = seed;
+        this.cls = cls;
+        this.asc = asc;
+        this.rng = new KRng(seed);
+        ClassDef c = Data.Classes()[cls];
+        this.maxHp = c.hp + this.campHp * 4 + (asc < 0 ? 15 : 0) - (asc >= 6 ? 5 : 0);
+        this.hp = this.maxHp;
+        this.atk = c.atk + this.campAtk; this.def = c.def; this.crit = c.crit; this.dodge = 0;
+        this.level = 1; this.xp = 0; this.gold = 0;
+        this.vision = 6; this.lifesteal = 0; this.thorns = 0; this.potionBonus = 0; this.bombBonus = cls == 2 ? 4 : 0; this.cdReduce = 0;
+        this.shield = 0; this.poison = 0; this.burn = 0; this.strT = 0; this.ironT = 0; this.invisT = 0; this.skillCd = 0;
+        this.kills = 0; this.turns = 0; this.elites = 0; this.guardians = 0; this.chests = 0; this.secrets = 0; this.eventsDone = 0;
+        this.potionsUsed = 0; this.bombsUsed = 0; this.trapsHit = 0; this.spent = 0; this.sporeKills = 0; this.wardenKills = 0; this.maxGoldHeld = 0;
+        this.pendingLevelUps = 0; this.dead = false; this.won = false; this.deathBy = ""; this.phoenixUsed = false; this.steps = 0;
+        this.items.Clear(); this.relics.Clear(); this.perks.Clear(); this.log.Clear();
+        this.items.Add(0);
+        if (cls == 0) { this.items.Add(0); }
+        if (cls == 2) { this.items.Add(2); this.items.Add(2); this.items.Add(2); }
+        for (int i = 0; i < this.campPotion; i = i + 1) { this.items.Add(0); }
+        if (this.campRelic > 0) { this.GainRelic(this.RandomRelic(0)); }
+        this.depth = 1;
+        this.Generate();
+        this.Say(Tr.T("log.start", "你点亮提灯，走进了地底。"), 0xFFFFE2A0);
+    }
+
+    // ------------------------------------------------------------------ 工具
+    public bool In(int x, int y) { return x >= 0 && y >= 0 && x < W && y < H; }
+    public int At(int x, int y) { return this.In(x, y) ? this.map[y * W + x] : Tile.Wall; }
+    public bool Walkable(int x, int y) { int t = this.At(x, y); return t != Tile.Wall && t != Tile.Cracked; }
+    public Mob MobAt(int x, int y) {
+        for (int i = 0; i < this.mobs.Count; i = i + 1) { Mob m = this.mobs[i]; if (m.x == x && m.y == y && m.hp > 0) { return m; } }
+        return null;
+    }
+    public Loot LootAt(int x, int y) {
+        for (int i = 0; i < this.loots.Count; i = i + 1) { Loot l = this.loots[i]; if (l.x == x && l.y == y) { return l; } }
+        return null;
+    }
+    public static int Hash(int x, int y, int s) {
+        int h = x * 374761393 + y * 668265263 + s * 1597334677;
+        h = (h ^ (h >> 13)) * 1274126177;
+        h = h ^ (h >> 16);
+        return h & 0x7FFFFFFF;
+    }
+    public void Say(string s, int col) {
+        if (this.silent) { return; }
+        LogLine l = new LogLine();
+        l.text = s; l.color = col; l.age = 0;
+        this.log.Add(l);
+        if (this.log.Count > 40) { this.log.RemoveAt(0); }
+    }
+    Ev Emit(int kind, int x, int y, int v) {
+        Ev e = new Ev();
+        e.kind = kind; e.x = x; e.y = y; e.value = v;
+        if (!this.silent) { this.events.Add(e); }
+        return e;
+    }
+    public int Biome() { return Data.Biome(this.depth); }
+    public int XpNeed() { return 8 + this.level * 7; }
+    public bool IsBossFloor() { return this.depth == 5 || this.depth == 10; }
+    public int EffAtk() {
+        int a = this.atk + (this.strT > 0 ? 3 : 0);
+        if (this.HasRelic(21) && this.hp * 2 < this.maxHp) { a = a + 3; }
+        return a;
+    }
+    public int EffDef() { return this.def + (this.ironT > 0 ? 3 : 0); }
+    public int SkillMax() {
+        int cd = Data.Classes()[this.cls].cd - this.cdReduce;
+        if (this.HasRelic(33)) { cd = cd * 7 / 10; }
+        return cd < 3 ? 3 : cd;
+    }
+
+    // ------------------------------------------------------------------ 生成
+    List<int> roomX; List<int> roomY; List<int> roomW; List<int> roomH;
+    int stairsRoom;
+
+    public void Generate() {
+        this.mobs.Clear();
+        this.loots.Clear();
+        this.shopStock.Clear(); this.shopSold.Clear(); this.shopHealUsed = false;
+        this.floorGuard = false; this.curse = 0; this.secretX = -1; this.secretY = -1;
+        for (int i = 0; i < W * H; i = i + 1) { this.map[i] = Tile.Wall; this.seen[i] = false; this.vis[i] = false; }
+        this.roomX = new List<int>(); this.roomY = new List<int>(); this.roomW = new List<int>(); this.roomH = new List<int>();
+        KRng r = this.rng;
+        if (this.depth == 10) { this.GenerateWardenFloor(); this.FloorStart(); return; }
+        if (this.depth == 5) { this.GenerateSporeFloor(); this.FloorStart(); return; }
+        int tries = 0;
+        int want = 9 + r.Range(4);
+        while (this.roomX.Count < want && tries < 400) {
+            tries = tries + 1;
+            int w = 4 + r.Range(6);
+            int h = 4 + r.Range(4);
+            int x = 2 + r.Range(W - w - 4);
+            int y = 2 + r.Range(H - h - 4);
+            bool ok = true;
+            for (int k = 0; k < this.roomX.Count; k = k + 1) {
+                if (x - 2 < this.roomX[k] + this.roomW[k] && x + w + 2 > this.roomX[k] && y - 2 < this.roomY[k] + this.roomH[k] && y + h + 2 > this.roomY[k]) { ok = false; break; }
+            }
+            if (!ok) { continue; }
+            this.roomX.Add(x); this.roomY.Add(y); this.roomW.Add(w); this.roomH.Add(h);
+            this.Carve(x, y, w, h);
+        }
+        int n = this.roomX.Count;
+        for (int i = 0; i < n; i = i + 1) {
+            for (int j = i + 1; j < n; j = j + 1) {
+                if (this.roomX[j] < this.roomX[i]) { this.Swap(this.roomX, i, j); this.Swap(this.roomY, i, j); this.Swap(this.roomW, i, j); this.Swap(this.roomH, i, j); }
+            }
+        }
+        for (int i = 0; i + 1 < n; i = i + 1) { this.Connect(i, i + 1); }
+        for (int k = 0; k < 2; k = k + 1) { this.Connect(r.Range(n), r.Range(n)); }
+        for (int y = 1; y < H - 1; y = y + 1) {
+            for (int x = 1; x < W - 1; x = x + 1) {
+                if (this.At(x, y) != Tile.Floor || this.InRoom(x, y) >= 0) { continue; }
+                bool horiz = this.At(x - 1, y) == Tile.Wall && this.At(x + 1, y) == Tile.Wall;
+                bool vert = this.At(x, y - 1) == Tile.Wall && this.At(x, y + 1) == Tile.Wall;
+                if ((horiz || vert) && this.TouchesRoom(x, y) && r.Range(100) < 55) { this.map[y * W + x] = Tile.Door; }
+            }
+        }
+        int pools = this.Biome() == 3 ? 6 : 3;
+        for (int k = 0; k < pools; k = k + 1) {
+            int ri = r.Range(n);
+            int cx = this.roomX[ri] + r.Range(this.roomW[ri]);
+            int cy = this.roomY[ri] + r.Range(this.roomH[ri]);
+            for (int dy = -1; dy <= 1; dy = dy + 1) {
+                for (int dx = -1; dx <= 1; dx = dx + 1) {
+                    if (this.At(cx + dx, cy + dy) == Tile.Floor && r.Range(100) < 70 && this.InRoom(cx + dx, cy + dy) == ri) { this.map[(cy + dy) * W + cx + dx] = Tile.Water; }
+                }
+            }
+        }
+        this.px = this.roomX[0] + this.roomW[0] / 2;
+        this.py = this.roomY[0] + this.roomH[0] / 2;
+        this.map[this.py * W + this.px] = Tile.Floor;
+        this.BuildDist(this.px, this.py);
+        int far = 0; int best = -1;
+        for (int i = 1; i < n; i = i + 1) {
+            int d = this.distMap[(this.roomY[i] + this.roomH[i] / 2) * W + this.roomX[i] + this.roomW[i] / 2];
+            if (d > best && d < 9999) { best = d; far = i; }
+        }
+        this.stairsRoom = far;
+        int sx = this.roomX[far] + this.roomW[far] / 2;
+        int sy = this.roomY[far] + this.roomH[far] / 2;
+        this.map[sy * W + sx] = Tile.Sealed;
+        this.SpawnGuardian(far, sx, sy);
+        // 商人
+        bool shop = this.depth == 4 || this.depth == 9 || this.depth == 2 || this.depth == 7 || r.Range(100) < 25;
+        if (shop) {
+            int mi = this.OtherRoom(far);
+            int mx = 0; int my = 0;
+            if (mi > 0 && this.BlockCellInRoom(mi, out mx, out my)) { this.PlaceLoot(Loot.Merchant, mx, my, 0); this.StockShop(); }
+        }
+        // 事件
+        int evN = 1 + (r.Range(100) < 45 ? 1 : 0);
+        for (int i = 0; i < evN; i = i + 1) {
+            int ei = this.OtherRoom(far);
+            int ex = 0; int ey = 0;
+            if (ei > 0 && this.BlockCellInRoom(ei, out ex, out ey)) { this.PlaceLoot(Loot.Event, ex, ey, r.Range(Data.EventCount)); }
+        }
+        this.TrySecretRoom();
+        this.Populate(far);
+        this.FloorStart();
+    }
+
+    void FloorStart() {
+        if (this.HasRelic(34)) { this.skillCd = 0; }
+        if (this.HasRelic(45)) { this.AddItem(13); }
+        if (this.HasRelic(36)) { int p = this.rng.Range(Data.PerkCount); this.ApplyPerkEffect(p); this.perks.Add(p); this.Say(Tr.F("log.chaosDice", "混沌骰：获得天赋「{0}」", Data.PerkName(p)), 0xFFC84AE0); }
+        if (this.HasRelic(16)) {
+            for (int i = 0; i < W * H; i = i + 1) { if (this.map[i] == Tile.Stairs || this.map[i] == Tile.Sealed) { this.seen[i] = true; } }
+        }
+        this.BuildDist(this.px, this.py);
+        this.ComputeFov();
+    }
+
+    int OtherRoom(int far) {
+        int n = this.roomX.Count;
+        if (n < 3) { return -1; }
+        for (int t = 0; t < 10; t = t + 1) {
+            int i = 1 + this.rng.Range(n - 1);
+            if (i != far) { return i; }
+        }
+        return -1;
+    }
+
+    void SpawnGuardian(int ri, int sx, int sy) {
+        int[] best = new int[] { Mob.Rat, Mob.Skeleton, Mob.Shroom, Mob.Golem, Mob.VoidEye };
+        int[] alt = new int[] { Mob.Slime, Mob.Spider, Mob.Spider, Mob.Salamander, Mob.Wraith };
+        int b = this.Biome();
+        int kind = this.rng.Range(2) == 0 ? best[b] : alt[b];
+        int gx = sx + 1; int gy = sy;
+        if (!this.FreeCell(gx, gy)) { gx = sx - 1; }
+        if (!this.FreeCell(gx, gy)) { gx = sx; gy = sy + 1; }
+        if (!this.FreeCell(gx, gy)) { gy = sy - 1; }
+        Mob m = this.Spawn(kind, gx, gy);
+        m.guardian = true; m.elite = true;
+        if (this.depth <= 2) {
+            // 前两层的守关者只带一个温和词缀，保证开局顺手
+            int[] mild = new int[] { 1, 5, 2 };
+            m.affix = mild[this.rng.Range(3)];
+            this.ApplyAffix(m, m.affix);
+            m.maxHp = m.maxHp * 3 / 2 + 4;
+        } else {
+            m.affix = this.rng.Range(6);
+            m.affix2 = (m.affix + 1 + this.rng.Range(5)) % 6;
+            this.ApplyAffix(m, m.affix); this.ApplyAffix(m, m.affix2);
+            m.maxHp = m.maxHp * 2 + 6;
+        }
+        m.hp = m.maxHp;
+        m.xp = m.xp * 3;
+        if (this.asc >= 4) { m.atk = m.atk + 2; }
+    }
+
+    void ApplyAffix(Mob m, int a) {
+        if (a == 0) { m.atk = m.atk + 3; }
+        if (a == 1) { m.def = m.def + 2; }
+    }
+
+    void TrySecretRoom() {
+        if (this.rng.Range(100) >= 65) { return; }
+        int n = this.roomX.Count;
+        for (int t = 0; t < 40; t = t + 1) {
+            int ri = 1 + this.rng.Range(n - 1);
+            int side = this.rng.Range(4);
+            int rx = this.roomX[ri]; int ry = this.roomY[ri]; int rw = this.roomW[ri]; int rh = this.roomH[ri];
+            int wx; int wy; int cx; int cy;
+            if (side == 0) { wx = rx + rw / 2; wy = ry - 1; cx = wx - 1; cy = wy - 3; }
+            else if (side == 1) { wx = rx + rw / 2; wy = ry + rh; cx = wx - 1; cy = wy + 1; }
+            else if (side == 2) { wx = rx - 1; wy = ry + rh / 2; cx = wx - 3; cy = wy - 1; }
+            else { wx = rx + rw; wy = ry + rh / 2; cx = wx + 1; cy = wy - 1; }
+            bool ok = true;
+            for (int yy = cy - 1; yy <= cy + 3 && ok; yy = yy + 1) {
+                for (int xx = cx - 1; xx <= cx + 3; xx = xx + 1) {
+                    if (xx < 1 || yy < 1 || xx >= W - 1 || yy >= H - 1 || this.At(xx, yy) != Tile.Wall) { ok = false; break; }
+                }
+            }
+            if (!ok || this.At(wx, wy) != Tile.Wall) { continue; }
+            this.Carve(cx, cy, 3, 3);
+            this.map[wy * W + wx] = Tile.Cracked;
+            this.secretX = wx; this.secretY = wy;
+            if (this.rng.Range(100) < 50) { this.PlaceLoot(Loot.Relic, cx + 1, cy + 1, this.RandomRelic(-1)); }
+            else { this.PlaceLoot(Loot.Chest, cx + 1, cy + 1, 1); this.PlaceLoot(Loot.Item, cx, cy + 2, this.RandomItem()); }
+            this.PlaceLoot(Loot.Gold, cx + 2, cy, 20 + this.depth * 5);
+            return;
+        }
+    }
+
+    void GenerateWardenFloor() {
+        this.Carve(3, 13, 7, 7);
+        this.roomX.Add(3); this.roomY.Add(13); this.roomW.Add(7); this.roomH.Add(7);
+        this.Carve(10, 16, 12, 1);
+        this.Carve(22, 5, 22, 22);
+        this.roomX.Add(22); this.roomY.Add(5); this.roomW.Add(22); this.roomH.Add(22);
+        int[] pil = new int[] { 26, 9, 39, 9, 26, 22, 39, 22, 30, 13, 35, 13, 30, 18, 35, 18 };
+        for (int i = 0; i + 1 < pil.Length; i = i + 2) { this.map[pil[i + 1] * W + pil[i]] = Tile.Wall; }
+        this.map[16 * W + 22] = Tile.Door;
+        this.px = 5; this.py = 16;
+        Mob boss = this.Spawn(Mob.Warden, 37, 16);
+        boss.boss = true; boss.faceRight = false;
+        this.Spawn(Mob.Skeleton, 28, 10);
+        this.Spawn(Mob.Skeleton, 28, 21);
+        this.Spawn(Mob.Cultist, 41, 7);
+        this.Spawn(Mob.VoidEye, 41, 24);
+        this.PlaceLoot(Loot.Item, 8, 14, 0);
+        this.PlaceLoot(Loot.Item, 8, 18, 1);
+        this.PlaceLoot(Loot.Item, 4, 18, 2);
+        this.PlaceLoot(Loot.Merchant, 4, 14, 0); this.StockShop();
+        this.wardenSummon = 0;
+    }
+
+    void GenerateSporeFloor() {
+        this.Carve(3, 12, 7, 8);
+        this.roomX.Add(3); this.roomY.Add(12); this.roomW.Add(7); this.roomH.Add(8);
+        this.Carve(10, 15, 10, 1);
+        this.Carve(20, 4, 24, 24);
+        this.roomX.Add(20); this.roomY.Add(4); this.roomW.Add(24); this.roomH.Add(24);
+        // 沼泽水洼与菌柱
+        for (int k = 0; k < 14; k = k + 1) {
+            int x = 22 + this.rng.Range(20); int y = 6 + this.rng.Range(20);
+            if ((x - 32) * (x - 32) + (y - 16) * (y - 16) < 12) { continue; }
+            this.map[y * W + x] = this.rng.Range(3) == 0 ? Tile.Wall : Tile.Water;
+        }
+        this.map[15 * W + 20] = Tile.Door;
+        this.px = 5; this.py = 15;
+        Mob boss = this.Spawn(Mob.SporeMother, 33, 16);
+        boss.boss = true; boss.faceRight = false;
+        this.Spawn(Mob.Shroom, 28, 10);
+        this.Spawn(Mob.Shroom, 28, 22);
+        this.Spawn(Mob.Spider, 38, 8);
+        this.PlaceLoot(Loot.Item, 8, 13, 0);
+        this.PlaceLoot(Loot.Item, 8, 18, 9);
+        this.PlaceLoot(Loot.Item, 4, 18, 2);
+        this.wardenSummon = 0;
+    }
+
+    void Carve(int x, int y, int w, int h) {
+        for (int yy = y; yy < y + h; yy = yy + 1) { for (int xx = x; xx < x + w; xx = xx + 1) { if (this.In(xx, yy)) { this.map[yy * W + xx] = Tile.Floor; } } }
+    }
+    void Swap(List<int> l, int i, int j) { int t = l[i]; l[i] = l[j]; l[j] = t; }
+    public int InRoom(int x, int y) {
+        for (int i = 0; i < this.roomX.Count; i = i + 1) {
+            if (x >= this.roomX[i] && x < this.roomX[i] + this.roomW[i] && y >= this.roomY[i] && y < this.roomY[i] + this.roomH[i]) { return i; }
+        }
+        return -1;
+    }
+    bool TouchesRoom(int x, int y) {
+        return this.InRoom(x - 1, y) >= 0 || this.InRoom(x + 1, y) >= 0 || this.InRoom(x, y - 1) >= 0 || this.InRoom(x, y + 1) >= 0;
+    }
+    void Connect(int a, int b) {
+        if (a == b) { return; }
+        int x0 = this.roomX[a] + this.roomW[a] / 2; int y0 = this.roomY[a] + this.roomH[a] / 2;
+        int x1 = this.roomX[b] + this.roomW[b] / 2; int y1 = this.roomY[b] + this.roomH[b] / 2;
+        if (this.rng.Range(2) == 0) { this.HLine(x0, x1, y0); this.VLine(y0, y1, x1); }
+        else { this.VLine(y0, y1, x0); this.HLine(x0, x1, y1); }
+    }
+    void HLine(int x0, int x1, int y) {
+        int a = x0 < x1 ? x0 : x1; int b = x0 < x1 ? x1 : x0;
+        for (int x = a; x <= b; x = x + 1) { if (this.map[y * W + x] == Tile.Wall) { this.map[y * W + x] = Tile.Floor; } }
+    }
+    void VLine(int y0, int y1, int x) {
+        int a = y0 < y1 ? y0 : y1; int b = y0 < y1 ? y1 : y0;
+        for (int y = a; y <= b; y = y + 1) { if (this.map[y * W + x] == Tile.Wall) { this.map[y * W + x] = Tile.Floor; } }
+    }
+
+    public bool FreeCell(int x, int y) {
+        int t = this.At(x, y);
+        if (t != Tile.Floor && t != Tile.Water) { return false; }
+        if (x == this.px && y == this.py) { return false; }
+        if (this.MobAt(x, y) != null || this.LootAt(x, y) != null) { return false; }
+        return true;
+    }
+    bool RandomCellInRoom(int ri, out int ox, out int oy) {
+        ox = 0; oy = 0;
+        if (ri < 0 || ri >= this.roomX.Count) { return false; }
+        for (int t = 0; t < 30; t = t + 1) {
+            int x = this.roomX[ri] + this.rng.Range(this.roomW[ri]);
+            int y = this.roomY[ri] + this.rng.Range(this.roomH[ri]);
+            if (this.FreeCell(x, y)) { ox = x; oy = y; return true; }
+        }
+        return false;
+    }
+    // 放置会挡路的物件（商人/事件/宝箱）：四周 8 格不能有房间外的可走格，避免堵死走廊口
+    bool SafeBlockCell(int x, int y) {
+        int ri = this.InRoom(x, y);
+        if (ri < 0) { return false; }
+        for (int dy = -1; dy <= 1; dy = dy + 1) {
+            for (int dx = -1; dx <= 1; dx = dx + 1) {
+                int nx = x + dx; int ny = y + dy;
+                if (this.Walkable(nx, ny) && this.InRoom(nx, ny) != ri) { return false; }
+                Loot o = this.LootAt(nx, ny);
+                if ((dx != 0 || dy != 0) && o != null && (o.kind == Loot.Chest || o.kind == Loot.Merchant || o.kind == Loot.Event)) { return false; }
+            }
+        }
+        return true;
+    }
+    bool BlockCellInRoom(int ri, out int ox, out int oy) {
+        ox = 0; oy = 0;
+        if (ri < 0 || ri >= this.roomX.Count) { return false; }
+        for (int t = 0; t < 40; t = t + 1) {
+            int x = this.roomX[ri] + this.rng.Range(this.roomW[ri]);
+            int y = this.roomY[ri] + this.rng.Range(this.roomH[ri]);
+            if (this.FreeCell(x, y) && this.SafeBlockCell(x, y)) { ox = x; oy = y; return true; }
+        }
+        return false;
+    }
+
+    Loot PlaceLoot(int kind, int x, int y, int amount) {
+        if (!this.Walkable(x, y) || this.At(x, y) == Tile.Stairs) {
+            // 落在墙里（游魂死在墙中）或楼梯上：挪到最近的空地
+            bool found = false;
+            for (int r = 1; r <= 3 && !found; r = r + 1) {
+                for (int dy = -r; dy <= r && !found; dy = dy + 1) {
+                    for (int dx = -r; dx <= r && !found; dx = dx + 1) {
+                        if (this.FreeCell(x + dx, y + dy)) { x = x + dx; y = y + dy; found = true; }
+                    }
+                }
+            }
+        }
+        Loot l = new Loot();
+        l.kind = kind; l.x = x; l.y = y; l.amount = amount;
+        l.bob = this.rng.Unit() * 6;
+        this.loots.Add(l);
+        return l;
+    }
+
+    int PickKind() {
+        int b = this.Biome();
+        int r = this.rng.Range(100);
+        if (b == 0) { return r < 35 ? Mob.Slime : (r < 65 ? Mob.Rat : (r < 85 ? Mob.Bat : Mob.Thief)); }
+        if (b == 1) { return r < 30 ? Mob.Skeleton : (r < 50 ? Mob.Bat : (r < 70 ? Mob.Spider : (r < 85 ? Mob.Beetle : Mob.Wraith))); }
+        if (b == 2) { return r < 35 ? Mob.Shroom : (r < 60 ? Mob.Spider : (r < 80 ? Mob.Slime : Mob.Thief)); }
+        if (b == 3) { return r < 35 ? Mob.Salamander : (r < 55 ? Mob.Golem : (r < 80 ? Mob.Cultist : Mob.Beetle)); }
+        return r < 30 ? Mob.VoidEye : (r < 55 ? Mob.Wraith : (r < 75 ? Mob.Cultist : (r < 88 ? Mob.Golem : Mob.Skeleton)));
+    }
+
+    public Mob Spawn(int kind, int x, int y) {
+        Mob m = new Mob();
+        m.kind = kind; m.x = x; m.y = y; m.ax = x; m.ay = y;
+        double hpScale = 1.0 + 0.19 * (this.depth - 1);
+        if (this.asc >= 1) { hpScale = hpScale * 1.1; }
+        if (kind == Mob.Warden || kind == Mob.SporeMother) {
+            hpScale = 1.0;
+            if (this.asc >= 10) { hpScale = 1.3; }
+            if (this.asc < 0) { hpScale = 0.8; }
+        }
+        m.maxHp = (int)Math.Round(Data.mobHp[kind] * hpScale);
+        m.hp = m.maxHp;
+        m.atk = Data.mobAtk[kind] + ((kind == Mob.Warden || kind == Mob.SporeMother) ? 0 : (this.depth - 1) * 2 / 3);
+        if (this.asc < 0) { m.atk = m.atk - 1; }
+        if (this.asc >= 8) { m.atk = m.atk + 1; }
+        if (m.atk < 1) { m.atk = 1; }
+        m.def = Data.mobDef[kind] + (this.depth >= 7 && kind != Mob.Warden ? 1 : 0);
+        m.xp = Data.mobXp[kind];
+        m.faceRight = this.rng.Range(2) == 0;
+        this.mobs.Add(m);
+        return m;
+    }
+
+    void Populate(int stairsRoom) {
+        KRng r = this.rng;
+        int n = this.roomX.Count;
+        int count = 5 + this.depth * 2;
+        int eliteChance = this.depth >= 2 ? (this.asc >= 2 ? 16 : 8) : 0;
+        for (int i = 0; i < count; i = i + 1) {
+            int ri = 1 + r.Range(n - 1);
+            int x; int y;
+            if (this.RandomCellInRoom(ri, out x, out y)) {
+                Mob m = this.Spawn(this.PickKind(), x, y);
+                if (r.Range(100) < eliteChance) {
+                    m.elite = true; m.affix = r.Range(6);
+                    this.ApplyAffix(m, m.affix);
+                    m.maxHp = m.maxHp * 3 / 2 + 3; m.hp = m.maxHp; m.xp = m.xp * 2;
+                }
+            }
+        }
+        int golds = 6 + r.Range(4);
+        for (int i = 0; i < golds; i = i + 1) {
+            int ri = r.Range(n); int x; int y;
+            if (this.RandomCellInRoom(ri, out x, out y)) { this.PlaceLoot(Loot.Gold, x, y, 3 + r.Range(6) + this.depth * 2); }
+        }
+        int pots = this.asc >= 3 ? 1 : 2;
+        if (this.asc < 0) { pots = 3; }
+        for (int i = 0; i < pots; i = i + 1) {
+            int ri = r.Range(n); int x; int y;
+            if (this.RandomCellInRoom(ri, out x, out y)) { this.PlaceLoot(Loot.Item, x, y, 0); }
+        }
+        int extra = 1 + r.Range(2);
+        for (int i = 0; i < extra; i = i + 1) {
+            int ri = r.Range(n); int x; int y;
+            if (this.RandomCellInRoom(ri, out x, out y)) { this.PlaceLoot(Loot.Item, x, y, this.RandomItem()); }
+        }
+        int chestN = 1 + r.Range(2);
+        for (int i = 0; i < chestN; i = i + 1) {
+            int ri = 1 + r.Range(n - 1); int x; int y;
+            if (this.BlockCellInRoom(ri, out x, out y)) {
+                if (this.depth >= 3 && r.Range(100) < 14) { this.Spawn(Mob.Mimic, x, y); }
+                else { this.PlaceLoot(Loot.Chest, x, y, 0); }
+            }
+        }
+        if (this.depth >= 2) {
+            int traps = this.depth + 1;
+            if (this.asc >= 7) { traps = traps * 2; }
+            for (int i = 0; i < traps; i = i + 1) {
+                int ri = 1 + r.Range(n - 1); int x; int y;
+                if (this.RandomCellInRoom(ri, out x, out y)) {
+                    int tt = r.Range(100);
+                    int kind = tt < 50 ? 0 : (tt < 72 ? 1 : (tt < 86 ? 2 : 3));
+                    this.PlaceLoot(Loot.Trap, x, y, kind);
+                }
+            }
+        }
+    }
+
+    public int RandomItem() {
+        int r = this.rng.Range(100);
+        if (r < 18) { return 0; }
+        if (r < 24) { return 1; }
+        if (r < 36) { return 2; }
+        if (r < 43) { return 3; }
+        if (r < 50) { return 4; }
+        if (r < 56) { return 5; }
+        if (r < 62) { return 6; }
+        if (r < 68) { return 7; }
+        if (r < 74) { return 8; }
+        if (r < 80) { return 9; }
+        if (r < 85) { return 10; }
+        if (r < 88) { return 11; }
+        if (r < 91) { return 12; }
+        if (r < 97) { return 13; }
+        return 14;
+    }
+    // tier < 0 表示按权重随机
+    public int RandomRelic(int tier) {
+        List<RelicDef> all = Data.Relics();
+        int want = tier;
+        if (want < 0) { int r = this.rng.Range(100); want = r < 55 ? 0 : (r < 88 ? 1 : 2); }
+        List<int> pool = new List<int>();
+        for (int i = 0; i < all.Count; i = i + 1) { if (all[i].tier == want && !this.relics.Contains(i)) { pool.Add(i); } }
+        if (pool.Count == 0) { for (int i = 0; i < all.Count; i = i + 1) { if (!this.relics.Contains(i)) { pool.Add(i); } } }
+        if (pool.Count == 0) { return 2; }
+        return pool[this.rng.Range(pool.Count)];
+    }
+
+    void StockShop() {
+        this.shopStock.Clear(); this.shopSold.Clear();
+        this.shopStock.Add(0);
+        for (int i = 0; i < 3; i = i + 1) {
+            int it = this.RandomItem();
+            if (this.shopStock.Contains(it)) { it = (it + 3) % Data.ItemCount; }
+            this.shopStock.Add(it);
+        }
+        this.shopStock.Add(100 + this.RandomRelic(-1));
+        for (int i = 0; i < this.shopStock.Count; i = i + 1) { this.shopSold.Add(false); }
+    }
+
+    // ------------------------------------------------------------------ 视野
+    public bool LineOfSight(int x0, int y0, int x1, int y1) {
+        int dx = x1 - x0; int dy = y1 - y0;
+        int adx = dx < 0 ? -dx : dx; int ady = dy < 0 ? -dy : dy;
+        int steps = adx > ady ? adx : ady;
+        for (int i = 1; i < steps; i = i + 1) {
+            double t = (double)i / steps;
+            int x = (int)Math.Round(x0 + dx * t);
+            int y = (int)Math.Round(y0 + dy * t);
+            int tl = this.At(x, y);
+            if (tl == Tile.Wall || tl == Tile.Door || tl == Tile.Cracked) { return false; }
+        }
+        return true;
+    }
+    public void ComputeFov() {
+        for (int i = 0; i < W * H; i = i + 1) { this.vis[i] = false; }
+        int r = this.vision;
+        for (int y = this.py - r; y <= this.py + r; y = y + 1) {
+            for (int x = this.px - r; x <= this.px + r; x = x + 1) {
+                if (!this.In(x, y)) { continue; }
+                int dx = x - this.px; int dy = y - this.py;
+                if (dx * dx + dy * dy > r * r + r) { continue; }
+                if (this.LineOfSight(this.px, this.py, x, y)) { this.vis[y * W + x] = true; this.seen[y * W + x] = true; }
+            }
+        }
+        for (int i = 0; i < this.mobs.Count; i = i + 1) { Mob m = this.mobs[i]; if (m.hp > 0 && this.Visible(m.x, m.y)) { this.seenMob[m.kind] = true; } }
+    }
+    public bool Visible(int x, int y) { return this.In(x, y) && this.vis[y * W + x]; }
+
+    public void BuildDist(int sx, int sy) {
+        for (int i = 0; i < W * H; i = i + 1) { this.distMap[i] = 9999; }
+        List<int> q = new List<int>();
+        q.Add(sy * W + sx);
+        this.distMap[sy * W + sx] = 0;
+        int head = 0;
+        int[] ddx = new int[] { 1, -1, 0, 0 };
+        int[] ddy = new int[] { 0, 0, 1, -1 };
+        while (head < q.Count) {
+            int c = q[head]; head = head + 1;
+            int cx = c % W; int cy = c / W;
+            for (int k = 0; k < 4; k = k + 1) {
+                int nx = cx + ddx[k]; int ny = cy + ddy[k];
+                if (!this.Walkable(nx, ny)) { continue; }
+                int ni = ny * W + nx;
+                if (this.distMap[ni] <= this.distMap[c] + 1) { continue; }
+                this.distMap[ni] = this.distMap[c] + 1;
+                q.Add(ni);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ 回合
+    public bool Busy() { return this.dead || this.won || this.pendingLevelUps > 0; }
+
+    // 返回是否消耗了回合
+    public bool PlayerMove(int dx, int dy) {
+        if (this.Busy()) { return false; }
+        if (dx > 0) { this.faceRight = true; }
+        if (dx < 0) { this.faceRight = false; }
+        int nx = this.px + dx; int ny = this.py + dy;
+        Mob m = this.MobAt(nx, ny);
+        if (m != null) { this.PlayerAttack(m, true); this.EndTurn(); return true; }
+        Loot l = this.LootAt(nx, ny);
+        if (l != null && l.kind == Loot.Merchant) { this.Emit(Ev.Shop, nx, ny, 0); return false; }
+        if (l != null && l.kind == Loot.Event) { Ev e = this.Emit(Ev.EventRoom, nx, ny, l.amount); return false; }
+        if (l != null && l.kind == Loot.Chest) { this.OpenChest(l); this.EndTurn(); return true; }
+        if (this.At(nx, ny) == Tile.Cracked) {
+            this.map[ny * W + nx] = Tile.Floor;
+            this.secrets = this.secrets + 1;
+            this.Emit(Ev.Secret, nx, ny, 0);
+            this.Say(Tr.T("log.secret", "裂缝崩开——你发现了一间密室！"), 0xFFFFE08A);
+            this.EndTurn();
+            return true;
+        }
+        if (this.At(nx, ny) == Tile.Sealed) {
+            this.Emit(Ev.Bump, nx, ny, 0);
+            this.Say(Tr.T("log.sealed", "石阶被守关者的印记封住了，先击败它。"), 0xFFFFB08A);
+            return false;
+        }
+        if (!this.Walkable(nx, ny)) { this.Emit(Ev.Bump, nx, ny, 0); return false; }
+        this.px = nx; this.py = ny;
+        this.steps = this.steps + 1;
+        if (this.HasRelic(49) && this.steps % 8 == 0 && this.shield < 12) { this.shield = Math.Min(12, this.shield + 2); }
+        this.Emit(Ev.Step, nx, ny, this.At(nx, ny));
+        if (this.At(nx, ny) == Tile.Water && this.Biome() == 3 && !this.HasRelic(44)) {
+            this.AddBurn(3);
+            Ev le = this.Emit(Ev.Status, nx, ny, 0); le.text = Tr.T("fx.lavaBurn", "岩浆 灼烧");
+        }
+        this.PickupHere();
+        if (this.HasRelic(24)) { this.Magnet(); }
+        if (this.dead) { return true; }
+        if (this.At(nx, ny) == Tile.Stairs) { this.descendPending = true; this.Say(Tr.T("log.stairs", "你踏上了向下的石阶……"), 0xFFB8D6FF); }
+        if (this.At(nx, ny) == Tile.Altar) {
+            this.won = true;
+            this.Emit(Ev.Win, nx, ny, 0);
+            this.Say(Tr.T("log.win", "归途祭坛亮起——你带着荣光重返地表！"), 0xFFFFE08A);
+            return true;
+        }
+        this.EndTurn();
+        return true;
+    }
+
+    void Magnet() {
+        int i = 0;
+        while (i < this.loots.Count) {
+            Loot l = this.loots[i];
+            int dx = l.x - this.px; int dy = l.y - this.py;
+            if (l.kind == Loot.Gold && dx >= -2 && dx <= 2 && dy >= -2 && dy <= 2) {
+                this.GainGold(l.amount);
+                Ev e = this.Emit(Ev.Pickup, l.x, l.y, -1); e.x2 = l.amount;
+                this.loots.RemoveAt(i);
+                continue;
+            }
+            i = i + 1;
+        }
+    }
+
+    public void Wait() {
+        if (this.Busy()) { return; }
+        if (this.hp < this.maxHp && this.turns % 2 == 0) { this.hp = this.hp + 1; }
+        this.EndTurn();
+    }
+
+    void GainGold(int amount) {
+        double k = 1.0 + this.campGold * 0.1 + (this.HasRelic(4) ? 0.3 : 0);
+        int g = (int)Math.Round(amount * k);
+        this.gold = this.gold + g;
+        if (this.gold > this.maxGoldHeld) { this.maxGoldHeld = this.gold; }
+    }
+
+    public bool AddItem(int id) {
+        if (this.items.Count >= this.Slots()) { return false; }
+        this.items.Add(id);
+        this.seenItem[id] = true;
+        return true;
+    }
+
+    void PickupHere() {
+        int i = 0;
+        while (i < this.loots.Count) {
+            Loot l = this.loots[i];
+            if (l.x != this.px || l.y != this.py) { i = i + 1; continue; }
+            if (l.kind == Loot.Trap) {
+                l.seen = true;
+                if (this.HasRelic(15)) { this.Say(Tr.T("log.trapBoots", "探路靴让你轻巧地跨过了陷阱。"), 0xFFB8D6FF); this.loots.RemoveAt(i); continue; }
+                this.TriggerTrap(l);
+                this.loots.RemoveAt(i);
+                if (this.dead) { return; }
+                continue;
+            }
+            if (l.kind == Loot.Gold) {
+                int before = this.gold;
+                this.GainGold(l.amount);
+                Ev e = this.Emit(Ev.Pickup, l.x, l.y, -1); e.x2 = this.gold - before;
+                this.Say(Tr.F("log.gold", "拾得金币 +{0}", Convert.ToString(this.gold - before)), 0xFFFFD25A);
+            } else if (l.kind == Loot.Item) {
+                if (!this.AddItem(l.amount)) { this.Say(Tr.F("log.bagFull", "行囊已满，放不下「{0}」", Data.Items()[l.amount].name), 0xFFFFB08A); i = i + 1; continue; }
+                Ev e = this.Emit(Ev.Pickup, l.x, l.y, l.amount);
+                this.Say(Tr.F("log.pickItem", "拾得「{0}」", Data.Items()[l.amount].name), 0xFFB8F0FF);
+            } else if (l.kind == Loot.Relic) {
+                this.GainRelic(l.amount);
+            }
+            this.loots.RemoveAt(i);
+        }
+    }
+
+    void TriggerTrap(Loot l) {
+        this.trapsHit = this.trapsHit + 1;
+        int extra = this.asc >= 7 ? 2 : 0;
+        if (l.amount == 0) {
+            int dmg = 2 + this.depth + extra;
+            this.hp = this.hp - dmg;
+            Ev e = this.Emit(Ev.Trap, l.x, l.y, dmg);
+            this.Say(Tr.F("log.spike", "咔嚓！尖刺陷阱，-{0}", Convert.ToString(dmg)), 0xFFFF8A6A);
+            if (this.hp <= 0) { this.Die(Tr.T("cause.spike", "尖刺陷阱")); }
+        } else if (l.amount == 1) {
+            this.AddPoison(4 + extra);
+            Ev e = this.Emit(Ev.Trap, l.x, l.y, 0); e.text = Tr.T("fx.poisoned", "中毒");
+            this.Say(Tr.T("log.gas", "嘶——毒气喷涌而出，你中毒了。"), 0xFF8AE04A);
+        } else if (l.amount == 2) {
+            for (int i = 0; i < this.mobs.Count; i = i + 1) { if (this.mobs[i].kind != Mob.Mimic) { this.mobs[i].awake = true; } }
+            Ev e = this.Emit(Ev.Trap, l.x, l.y, 0); e.text = Tr.T("fx.alarm", "警报");
+            this.Say(Tr.T("log.alarm", "警铃大作！整层的怪物都醒了。"), 0xFFFF8A6A);
+        } else {
+            this.Blink();
+            Ev e = this.Emit(Ev.Trap, l.x, l.y, 0); e.text = Tr.T("fx.teleport", "传送");
+            this.Say(Tr.T("log.teleport", "脚下符文一闪，你被传送走了。"), 0xFFC8A8FF);
+        }
+    }
+
+    void Blink() {
+        for (int t = 0; t < 200; t = t + 1) {
+            int x = 1 + this.rng.Range(W - 2); int y = 1 + this.rng.Range(H - 2);
+            if (!this.FreeCell(x, y)) { continue; }
+            int dx = x - this.px; int dy = y - this.py;
+            if (dx * dx + dy * dy < 64) { continue; }
+            if (this.distMap[y * W + x] >= 9999) { continue; }
+            int ox = this.px; int oy = this.py;
+            this.px = x; this.py = y;
+            Ev e = this.Emit(Ev.Blink, ox, oy, 0); e.x2 = x; e.y2 = y;
+            this.ComputeFov();
+            return;
+        }
+    }
+
+    void OpenChest(Loot c) {
+        this.loots.Remove(c);
+        this.chests = this.chests + 1;
+        int r = this.rng.Range(100);
+        string what;
+        bool secret = c.amount == 1;
+        if (r < 12 || secret && r < 45) { int rel = this.RandomRelic(-1); this.GainRelic(rel); what = Tr.F("chest.relic", "遗物「{0}」", Data.Relics()[rel].name); }
+        else if (r < 40) { this.atk = this.atk + 1; what = Tr.T("chest.atk", "淬火磨刀石：攻击 +1"); }
+        else if (r < 55) { this.def = this.def + 1; what = Tr.T("chest.def", "铆钉护甲片：防御 +1"); }
+        else if (r < 75) { int it = this.RandomItem(); this.AddItem(it); this.AddItem(0); what = Tr.F("chest.items", "「{0}」与治疗药水", Data.Items()[it].name); }
+        else { this.maxHp = this.maxHp + 6; this.hp = this.hp + 6; what = Tr.T("chest.hp", "生命符石：生命上限 +6"); }
+        if (this.HasRelic(14)) { int it = this.RandomItem(); if (this.AddItem(it)) { what = Tr.F("chest.andItem", "{0}，以及「{1}」", what, Data.Items()[it].name); } }
+        int g = 10 + this.depth * 6 + this.rng.Range(10);
+        int before = this.gold;
+        this.GainGold(g);
+        this.Say(Tr.F("log.chest", "打开宝箱：{0}，金币 +{1}", what, Convert.ToString(this.gold - before)), 0xFFFFE08A);
+        this.Emit(Ev.Chest, c.x, c.y, this.gold - before);
+    }
+
+    public void GainRelic(int id) {
+        if (this.relics.Contains(id)) { this.GainGold(40); return; }
+        this.relics.Add(id);
+        this.seenRelic[id] = true;
+        if (id == 1) { this.def = this.def + 1; }
+        if (id == 2) { this.atk = this.atk + 2; }
+        if (id == 3) { this.vision = this.vision + 1; this.crit = this.crit + 5; }
+        if (id == 20) { this.maxHp = this.maxHp + 15; this.hp = this.hp + 15; }
+        if (id == 22) { this.def = this.def + 2; this.atk = this.atk - 1; }
+        if (id == 23) { this.dodge = this.dodge + 10; }
+        if (id == 35) { this.atk = this.atk + 1; this.def = this.def + 1; this.maxHp = this.maxHp + 5; this.hp = this.hp + 5; }
+        if (id == 38) { this.vision = this.vision + 2; }
+        if (id == 48) { this.atk = this.atk + 3; this.maxHp = Math.Max(10, this.maxHp - 10); if (this.hp > this.maxHp) { this.hp = this.maxHp; } }
+        RelicDef d = Data.Relics()[id];
+        Ev e = this.Emit(Ev.Relic, this.px, this.py, id);
+        this.Say(Tr.F("log.relic", "获得遗物「{0}」：{1}", d.name, d.desc), 0xFFFFE08A);
+        this.ComputeFov();
+    }
+
+    // ------------------------------------------------------------------ 战斗
+    void PlayerAttack(Mob m, bool allowDouble) {
+        bool unaware = !m.awake;
+        if (m.kind == Mob.Mimic && unaware) { this.Say(Tr.T("log.mimic", "宝箱张开了獠牙——是宝箱怪！"), 0xFFFF8A6A); }
+        int dmg = this.EffAtk() + this.rng.Range(3) - m.def;
+        if (this.HasRelic(37) && m.hp == m.maxHp && !m.hitOnce) { dmg = dmg + 5; }
+        if (this.HasRelic(25) && Data.Undead(m.kind)) { dmg = dmg + 4; }
+        if (this.HasRelic(29) && m.poison > 0) { dmg = dmg + 3; }
+        if (this.HasRelic(26) && Data.Voidish(m.kind)) { dmg = dmg * 3 / 2; }
+        if (this.cls == 3 && unaware) { dmg = dmg * 2; }
+        bool crit = this.rng.Range(100) < this.crit;
+        if (this.invisT > 0) { crit = true; }
+        if (crit) { dmg = dmg * (this.HasRelic(30) || this.invisT > 0 ? 3 : 2); }
+        if (this.invisT > 0) { this.invisT = 0; this.Say(Tr.T("log.unhide", "你从阴影中现身。"), 0xFFC8B8FF); }
+        if (dmg < 1) { dmg = 1; }
+        m.hp = m.hp - dmg;
+        m.hurtT = 0; m.awake = true; m.hitOnce = true;
+        Ev e = this.Emit(Ev.Hit, m.x, m.y, dmg);
+        e.flag = crit; e.x2 = this.px; e.y2 = this.py;
+        if (this.HasRelic(32) && this.hp < this.maxHp) { this.hp = this.hp + 1; }
+        if (m.hp > 0 && this.HasRelic(47) && m.hp * 5 < m.maxHp && !m.boss) { m.hp = 0; this.Say(Tr.T("log.reaper", "死神镰收割了残血的敌人！"), 0xFFC8B8FF); }
+        if (m.hp <= 0) { this.KillMob(m); return; }
+        if (this.HasRelic(8)) { m.poison = m.poison + 3; }
+        if (this.HasRelic(9)) { m.burn = Math.Max(m.burn, 3); }
+        if (this.HasRelic(10) && this.rng.Range(100) < 15) { m.stun = Math.Max(m.stun, 2); this.Emit(Ev.Freeze, m.x, m.y, 2); }
+        if (m.kind == Mob.Shroom) { this.AddPoison(2); Ev s = this.Emit(Ev.Status, this.px, this.py, 0); s.text = Tr.T("fx.spores", "孢子 中毒"); }
+        if (allowDouble && this.HasRelic(11) && this.rng.Range(100) < 20) { this.PlayerAttack(m, false); }
+    }
+
+    bool exploding;
+    void KillMob(Mob m) {
+        m.hp = 0;
+        m.dieT = 0;
+        this.kills = this.kills + 1;
+        int gainXp = m.xp;
+        if (this.HasRelic(31)) { gainXp = gainXp * 13 / 10; }
+        this.xp = this.xp + gainXp;
+        this.Emit(Ev.Kill, m.x, m.y, m.kind);
+        this.Say(Tr.F("log.kill", "击败了{0}（经验 +{1}）", m.Title(), Convert.ToString(gainXp)), 0xFFB8F0A0);
+        int heal = this.lifesteal + (this.HasRelic(0) ? 3 : 0) + (this.cls == 1 ? 1 : 0);
+        if (heal > 0 && this.hp < this.maxHp) {
+            int before = this.hp;
+            this.hp = Math.Min(this.maxHp, this.hp + heal);
+            this.Emit(Ev.Heal, this.px, this.py, this.hp - before);
+        }
+        if (m.stolen > 0) { this.PlaceLoot(Loot.Gold, m.x, m.y, m.stolen); }
+        else if (this.rng.Range(100) < 35 && !m.boss) { this.PlaceLoot(Loot.Gold, m.x, m.y, 2 + this.rng.Range(4) + this.depth * 2); }
+        if (m.kind == Mob.Mimic) { this.PlaceLoot(Loot.Relic, m.x, m.y, this.RandomRelic(-1)); }
+        if (m.elite && !m.boss) {
+            this.elites = this.elites + 1;
+            if (this.HasRelic(50)) { this.atk = this.atk + 1; this.Say(Tr.T("log.banner", "战旗猎猎：攻击 +1"), 0xFFE0465A); }
+            if (m.guardian && this.rng.Range(100) < 60 || this.rng.Range(100) < 25 || this.HasRelic(41)) { this.PlaceLoot(Loot.Relic, m.x, m.y, this.RandomRelic(-1)); }
+            else { this.PlaceLoot(Loot.Item, m.x, m.y, this.RandomItem()); }
+        }
+        if (m.guardian) {
+            this.guardians = this.guardians + 1;
+            for (int i = 0; i < W * H; i = i + 1) { if (this.map[i] == Tile.Sealed) { this.map[i] = Tile.Stairs; this.seen[i] = true; } }
+            this.Say(Tr.T("log.unsealed", "守关者倒下，石阶的封印解除了！"), 0xFFFFE08A);
+        }
+        if (m.kind == Mob.SporeMother) {
+            this.sporeKills = this.sporeKills + 1;
+            this.map[16 * W + 33] = Tile.Stairs;
+            this.seen[16 * W + 33] = true;
+            this.Say(Tr.T("log.sporeDead", "菌母枯萎了，大厅中央露出了向下的石阶。"), 0xFFFFE08A);
+            this.PlaceLoot(Loot.Relic, m.x + 1, m.y, this.RandomRelic(2));
+            this.KillMinions();
+        }
+        if (m.kind == Mob.Warden) {
+            this.wardenKills = this.wardenKills + 1;
+            this.Say(Tr.T("log.wardenDead", "深渊守望者崩解了！归途祭坛在大殿中央升起。"), 0xFFFFE08A);
+            this.map[16 * W + 33] = Tile.Altar;
+            this.KillMinions();
+        }
+        if (m.kind == Mob.Beetle) { this.Explode(m.x, m.y, 4 + this.depth / 2, true, Data.MobName(Mob.Beetle)); }
+        if (this.HasRelic(28) && !this.exploding) { this.exploding = true; this.Explode(m.x, m.y, 4, false, ""); this.exploding = false; }
+        if (this.HasRelic(27)) {
+            for (int i = 0; i < this.mobs.Count; i = i + 1) {
+                Mob o = this.mobs[i];
+                int dx = o.x - m.x; int dy = o.y - m.y;
+                if (o.hp > 0 && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1) { o.stun = Math.Max(o.stun, 1); }
+            }
+        }
+        while (this.xp >= this.XpNeed()) {
+            this.xp = this.xp - this.XpNeed();
+            this.level = this.level + 1;
+            this.pendingLevelUps = this.pendingLevelUps + 1;
+            this.Emit(Ev.LevelUp, this.px, this.py, this.level);
+        }
+    }
+
+    void KillMinions() {
+        for (int i = 0; i < this.mobs.Count; i = i + 1) { if (this.mobs[i].hp > 0 && !this.mobs[i].boss) { this.mobs[i].hp = 0; this.mobs[i].dieT = 0; } }
+    }
+
+    void Explode(int cx, int cy, int dmg, bool hurtsPlayer, string by) {
+        this.Emit(Ev.Explode, cx, cy, dmg);
+        for (int i = 0; i < this.mobs.Count; i = i + 1) {
+            Mob o = this.mobs[i];
+            int dx = o.x - cx; int dy = o.y - cy;
+            if (o.hp > 0 && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1) {
+                o.hp = o.hp - dmg; o.hurtT = 0;
+                this.Emit(Ev.Hit, o.x, o.y, dmg);
+                if (o.hp <= 0) { this.KillMob(o); }
+            }
+        }
+        int pdx = this.px - cx; int pdy = this.py - cy;
+        if (hurtsPlayer && pdx >= -1 && pdx <= 1 && pdy >= -1 && pdy <= 1) { this.DamagePlayer(dmg, by, null); }
+    }
+
+    void AddPoison(int n) { if (this.HasRelic(43)) { return; } this.poison = this.poison + n; }
+    void AddBurn(int n) { if (this.HasRelic(44)) { return; } this.burn = Math.Max(this.burn, n); }
+
+    // 直接伤害（已扣防御），处理护盾 / 守护符 / 凤凰羽
+    void DamagePlayer(int dmg, string by, Mob src) {
+        if (dmg <= 0 || this.dead) { return; }
+        if (this.HasRelic(12) && !this.floorGuard) {
+            this.floorGuard = true;
+            Ev g = this.Emit(Ev.Status, this.px, this.py, 0); g.text = Tr.T("fx.ward", "守护符 抵消");
+            return;
+        }
+        if (this.shield > 0) {
+            int a = Math.Min(this.shield, dmg);
+            this.shield = this.shield - a;
+            dmg = dmg - a;
+            Ev s = this.Emit(Ev.Shield, this.px, this.py, a);
+            if (dmg <= 0) { return; }
+        }
+        this.hp = this.hp - dmg;
+        Ev e = this.Emit(Ev.Hurt, this.px, this.py, dmg);
+        if (src != null) { e.x2 = src.x; e.y2 = src.y; }
+        if (this.hp <= 0) { this.Die(by); }
+    }
+
+    void HurtPlayer(Mob m, int raw) {
+        if (this.rng.Range(100) < 6 + this.dodge) { this.Emit(Ev.Miss, this.px, this.py, 0); return; }
+        int dmg = raw + this.curse - this.EffDef() + this.rng.Range(2);
+        if (dmg < 1) { dmg = 1; }
+        this.DamagePlayer(dmg, m.Title(), m);
+        if (this.dead) { return; }
+        if (m.Has(3)) { m.hp = Math.Min(m.maxHp, m.hp + dmg); }
+        if (m.Has(4) || m.kind == Mob.Spider) { this.AddPoison(3); }
+        if (m.kind == Mob.SporeMother) { this.AddPoison(2); }
+        if (m.kind == Mob.Shroom) { this.AddPoison(1); }
+        if (m.kind == Mob.Salamander) { this.AddBurn(3); }
+        int th = this.thorns + (this.HasRelic(5) ? 3 : 0);
+        if (th > 0 && m.hp > 0 && this.Dist(m) == 1) {
+            m.hp = m.hp - th; m.hurtT = 0;
+            if (m.hp <= 0) { this.KillMob(m); }
+        }
+    }
+
+    void Die(string by) {
+        if (this.dead) { return; }
+        if (this.HasRelic(7) && !this.phoenixUsed) {
+            this.phoenixUsed = true;
+            this.hp = this.maxHp / 2;
+            this.poison = 0; this.burn = 0;
+            this.Emit(Ev.Revive, this.px, this.py, this.hp);
+            this.Say(Tr.T("log.revive", "凤凰羽燃尽，你从灰烬中重生！"), 0xFFFF9A3A);
+            return;
+        }
+        this.hp = 0;
+        this.dead = true;
+        this.deathBy = by;
+        this.Emit(Ev.Death, this.px, this.py, 0);
+        this.Say(Tr.F("log.died", "你倒在了第 {0} 层……", Convert.ToString(this.depth)), 0xFFFF6A5A);
+    }
+
+    void EndTurn() {
+        this.turns = this.turns + 1;
+        if (this.descendPending || this.dead) { this.ComputeFov(); return; }
+        // 玩家状态
+        int regen = this.HasRelic(6) ? 3 : 7;
+        if (this.turns % regen == 0 && this.hp < this.maxHp && this.poison == 0) { this.hp = this.hp + 1; }
+        if (this.poison > 0) { this.poison = this.poison - 1; this.DamagePlayer(this.poison > 4 ? 2 : 1, Tr.T("cause.poison", "中毒"), null); }
+        if (this.burn > 0 && !this.dead) { this.burn = this.burn - 1; this.DamagePlayer(2, Tr.T("cause.burn", "灼烧"), null); }
+        if (this.dead) { return; }
+        if (this.strT > 0) { this.strT = this.strT - 1; }
+        if (this.ironT > 0) { this.ironT = this.ironT - 1; }
+        if (this.invisT > 0) { this.invisT = this.invisT - 1; }
+        if (this.skillCd > 0) { this.skillCd = this.skillCd - 1; }
+        this.ComputeFov();
+        this.BuildDist(this.px, this.py);
+        for (int i = 0; i < this.mobs.Count; i = i + 1) {
+            Mob m = this.mobs[i];
+            if (m.hp <= 0 || this.dead) { continue; }
+            this.MobTick(m);
+            if (m.hp <= 0 || this.dead) { continue; }
+            this.MobAct(m);
+            if (m.Has(2) && m.hp > 0 && !this.dead) { this.MobAct(m); }
+        }
+        int k = 0;
+        while (k < this.mobs.Count) {
+            if (this.mobs[k].hp <= 0 && this.mobs[k].dieT > 1.0) { this.mobs.RemoveAt(k); } else { k = k + 1; }
+        }
+        if (this.silent) {
+            int j = 0;
+            while (j < this.mobs.Count) { if (this.mobs[j].hp <= 0) { this.mobs.RemoveAt(j); } else { j = j + 1; } }
+        }
+        this.ComputeFov();
+    }
+
+    void MobTick(Mob m) {
+        if (m.poison > 0) { m.poison = m.poison - 1; m.hp = m.hp - (1 + m.poison / 3); m.hurtT = 0; }
+        if (m.burn > 0) { m.burn = m.burn - 1; m.hp = m.hp - 2; m.hurtT = 0; }
+        if (m.Has(5) && m.hp > 0) { m.hp = Math.Min(m.maxHp, m.hp + 2); }
+        if (m.hp <= 0) { this.KillMob(m); }
+    }
+
+    void MobAct(Mob m) {
+        if (m.stun > 0) { m.stun = m.stun - 1; return; }
+        bool seesYou = this.Visible(m.x, m.y) && this.invisT == 0;
+        if (!m.awake) {
+            if (m.kind == Mob.Mimic) { return; }
+            if (seesYou && (!m.boss || this.Dist(m) <= 9)) {
+                m.awake = true;
+                if (m.kind == Mob.Warden) { this.Say(Tr.T("log.wardenWake", "大殿深处，一只巨眼缓缓睁开……"), 0xFFFF9A7A); }
+                if (m.kind == Mob.SporeMother) { this.Say(Tr.T("log.sporeWake", "沼泽中央的菌母鼓胀起来，孢子弥漫……"), 0xFFE08AD0); }
+            }
+            else { return; }
+        }
+        m.tick = m.tick + 1;
+        int dist = this.Dist(m);
+        if (this.invisT > 0) {
+            if (this.rng.Range(100) < 50) { this.RandomStep(m); }
+            return;
+        }
+        if (m.kind == Mob.Thief) {
+            if (m.fleeing) {
+                m.fleeT = m.fleeT + 1;
+                if (m.fleeT > 14 && !this.Visible(m.x, m.y)) { m.hp = 0; m.dieT = 2; this.Say(Tr.T("log.thiefGone", "窃贼鼠带着你的金币逃之夭夭了……"), 0xFFFFB08A); return; }
+                this.FleeStep(m); return;
+            }
+            if (dist == 1) {
+                int take = Math.Min(this.gold, 15 + this.rng.Range(16));
+                if (take > 0) {
+                    this.gold = this.gold - take; m.stolen = m.stolen + take; m.fleeing = true;
+                    this.Lunge(m, this.px, this.py);
+                    Ev e = this.Emit(Ev.Steal, this.px, this.py, take);
+                    this.Say(Tr.F("log.thief", "窃贼鼠偷走了 {0} 金币！", Convert.ToString(take)), 0xFFFFB08A);
+                    return;
+                }
+            }
+        }
+        if (m.kind == Mob.Slime || m.kind == Mob.Golem) { if (m.tick % 2 == 0 && dist > 1) { return; } }
+        if (m.kind == Mob.SporeMother) {
+            this.wardenSummon = this.wardenSummon + 1;
+            if (this.wardenSummon % 4 == 0 && this.CountAlive(Mob.Shroom) < 4) { this.SummonAround(m, Mob.Shroom, 2); return; }
+            if (dist > 1 && dist <= 4 && this.LineOfSight(m.x, m.y, this.px, this.py) && this.rng.Range(100) < 50) {
+                Ev e = this.Emit(Ev.Bolt, m.x, m.y, 1); e.x2 = this.px; e.y2 = this.py;
+                this.AddPoison(2);
+                this.HurtPlayer(m, m.atk - 3);
+                return;
+            }
+            if (m.tick % 3 != 0 && dist > 1) { return; }
+        }
+        if (m.kind == Mob.Warden) {
+            this.wardenSummon = this.wardenSummon + 1;
+            if (this.wardenSummon % 5 == 0) { this.SummonAround(m, this.wardenSummon % 10 == 0 ? Mob.VoidEye : Mob.Slime, 2); return; }
+        }
+        if (m.kind == Mob.VoidEye && m.tick % 4 == 0 && dist > 2) {
+            for (int t = 0; t < 30; t = t + 1) {
+                int x = this.px + this.rng.Range(7) - 3; int y = this.py + this.rng.Range(7) - 3;
+                int dx = x - this.px; int dy = y - this.py;
+                if (dx * dx + dy * dy < 4 || !this.FreeCell(x, y)) { continue; }
+                Ev e = this.Emit(Ev.Blink, m.x, m.y, 1); e.x2 = x; e.y2 = y;
+                m.x = x; m.y = y; m.ax = x; m.ay = y;
+                return;
+            }
+        }
+        if (dist == 1) {
+            this.Lunge(m, this.px, this.py);
+            int a = m.atk;
+            double enr = this.asc >= 10 ? 0.7 : 0.5;
+            if (m.boss && m.hp < m.maxHp * enr) { a = a + 3; }
+            this.HurtPlayer(m, a);
+            return;
+        }
+        if ((m.kind == Mob.Cultist || m.kind == Mob.VoidEye) && seesYou && dist <= 6 && this.LineOfSight(m.x, m.y, this.px, this.py) && this.rng.Range(100) < 65) {
+            Ev e = this.Emit(Ev.Bolt, m.x, m.y, 0); e.x2 = this.px; e.y2 = this.py;
+            m.faceRight = this.px > m.x;
+            this.HurtPlayer(m, m.atk - 1);
+            return;
+        }
+        if (m.kind == Mob.Bat && this.rng.Range(100) < 45) { this.RandomStep(m); return; }
+        if (m.kind == Mob.Wraith) {
+            int sx = this.px > m.x ? 1 : (this.px < m.x ? -1 : 0);
+            int sy = this.py > m.y ? 1 : (this.py < m.y ? -1 : 0);
+            int ax = this.px - m.x; int ay = this.py - m.y;
+            if (ax < 0) { ax = -ax; } if (ay < 0) { ay = -ay; }
+            int nx = m.x; int ny = m.y;
+            if (ax >= ay) { nx = m.x + sx; } else { ny = m.y + sy; }
+            if (this.In(nx, ny) && nx > 0 && ny > 0 && nx < W - 1 && ny < H - 1 && this.MobAt(nx, ny) == null && !(nx == this.px && ny == this.py)) {
+                if (nx > m.x) { m.faceRight = true; } if (nx < m.x) { m.faceRight = false; }
+                m.ax = m.x; m.ay = m.y; m.moveT = 0; m.x = nx; m.y = ny;
+            }
+            return;
+        }
+        if (this.distMap[m.y * W + m.x] > 30) { return; }
+        this.ChaseStep(m);
+    }
+
+    void ChaseStep(Mob m) {
+        int[] ex = new int[] { 1, -1, 0, 0 };
+        int[] ey = new int[] { 0, 0, 1, -1 };
+        int bestK = -1; int bestD = this.distMap[m.y * W + m.x];
+        int off = this.rng.Range(4);
+        for (int j = 0; j < 4; j = j + 1) {
+            int k = (j + off) % 4;
+            int nx = m.x + ex[k]; int ny = m.y + ey[k];
+            if (!this.MobCanEnter(nx, ny)) { continue; }
+            int d = this.distMap[ny * W + nx];
+            if (d < bestD) { bestD = d; bestK = k; }
+        }
+        if (bestK >= 0) { this.TryStep(m, m.x + ex[bestK], m.y + ey[bestK]); }
+    }
+    void FleeStep(Mob m) {
+        int[] ex = new int[] { 1, -1, 0, 0 };
+        int[] ey = new int[] { 0, 0, 1, -1 };
+        int bestK = -1; int bestD = this.distMap[m.y * W + m.x];
+        for (int k = 0; k < 4; k = k + 1) {
+            int nx = m.x + ex[k]; int ny = m.y + ey[k];
+            if (!this.MobCanEnter(nx, ny)) { continue; }
+            int d = this.distMap[ny * W + nx];
+            if (d > bestD && d < 9999) { bestD = d; bestK = k; }
+        }
+        if (bestK >= 0) { this.TryStep(m, m.x + ex[bestK], m.y + ey[bestK]); }
+    }
+    void RandomStep(Mob m) {
+        int[] ddx = new int[] { 1, -1, 0, 0 };
+        int[] ddy = new int[] { 0, 0, 1, -1 };
+        int k = this.rng.Range(4);
+        this.TryStep(m, m.x + ddx[k], m.y + ddy[k]);
+    }
+    bool MobCanEnter(int nx, int ny) {
+        if (!this.Walkable(nx, ny) || this.MobAt(nx, ny) != null || (nx == this.px && ny == this.py)) { return false; }
+        int t = this.At(nx, ny);
+        if (t == Tile.Stairs || t == Tile.Sealed) { return false; }
+        Loot l = this.LootAt(nx, ny);
+        if (l != null && (l.kind == Loot.Chest || l.kind == Loot.Merchant || l.kind == Loot.Event)) { return false; }
+        return true;
+    }
+    int CountAlive(int kind) {
+        int n = 0;
+        for (int i = 0; i < this.mobs.Count; i = i + 1) { if (this.mobs[i].kind == kind && this.mobs[i].hp > 0) { n = n + 1; } }
+        return n;
+    }
+    void SummonAround(Mob m, int kind, int count) {
+        int made = 0;
+        int[] ddx = new int[] { 1, -1, 0, 0, 1, -1, 1, -1, 2, -2, 0, 0 };
+        int[] ddy = new int[] { 0, 0, 1, -1, 1, 1, -1, -1, 0, 0, 2, -2 };
+        for (int k = 0; k < ddx.Length && made < count; k = k + 1) {
+            int sx = m.x + ddx[k]; int sy = m.y + ddy[k];
+            if (this.FreeCell(sx, sy)) { Mob s = this.Spawn(kind, sx, sy); s.awake = true; s.xp = 1; made = made + 1; }
+        }
+        if (made > 0) {
+            this.Emit(Ev.Summon, m.x, m.y, made);
+            this.Say(Tr.F("log.summon", "{0}召唤了{1}！", Data.MobName(m.kind), Data.MobName(kind)), 0xFFC8A0FF);
+        }
+    }
+
+    public int Dist(Mob m) {
+        int dx = m.x - this.px; int dy = m.y - this.py;
+        return (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
+    }
+    void TryStep(Mob m, int nx, int ny) {
+        if (!this.MobCanEnter(nx, ny)) { return; }
+        if (nx > m.x) { m.faceRight = true; }
+        if (nx < m.x) { m.faceRight = false; }
+        m.ax = m.x; m.ay = m.y; m.moveT = 0;
+        m.x = nx; m.y = ny;
+    }
+    void Lunge(Mob m, int tx, int ty) {
+        m.lungeX = tx - m.x; m.lungeY = ty - m.y; m.lungeT = 0;
+        if (tx > m.x) { m.faceRight = true; }
+        if (tx < m.x) { m.faceRight = false; }
+    }
+
+    // ------------------------------------------------------------------ 技能与道具
+    public Mob NearestVisible() {
+        Mob best = null; int bd = 999;
+        for (int i = 0; i < this.mobs.Count; i = i + 1) {
+            Mob m = this.mobs[i];
+            if (m.hp <= 0 || !this.Visible(m.x, m.y) || (m.kind == Mob.Mimic && !m.awake)) { continue; }
+            int d = this.Dist(m);
+            if (d < bd) { bd = d; best = m; }
+        }
+        return best;
+    }
+
+    public bool UseSkill() {
+        if (this.Busy() || this.skillCd > 0) { return false; }
+        if (this.cls == 0) {
+            int dmg = 4 + this.level;
+            int hits = 0;
+            for (int i = 0; i < this.mobs.Count; i = i + 1) {
+                Mob m = this.mobs[i];
+                int dx = m.x - this.px; int dy = m.y - this.py;
+                if (m.hp > 0 && dx >= -2 && dx <= 2 && dy >= -2 && dy <= 2) {
+                    m.hp = m.hp - dmg; m.hurtT = 0; m.awake = true; m.stun = Math.Max(m.stun, 1);
+                    this.Emit(Ev.Hit, m.x, m.y, dmg);
+                    hits = hits + 1;
+                    if (m.hp <= 0) { this.KillMob(m); }
+                }
+            }
+            this.Emit(Ev.Skill, this.px, this.py, 0);
+            this.Say(Tr.F("log.flash", "灼光爆闪！命中 {0} 个敌人", Convert.ToString(hits)), 0xFFFFE08A);
+        } else if (this.cls == 1) {
+            this.shield = Math.Min(40, this.shield + 10 + 2 * this.level);
+            this.Emit(Ev.Skill, this.px, this.py, 1);
+            this.Say(Tr.F("log.bulwark", "墓碑盾立起：护盾 {0}", Convert.ToString(this.shield)), 0xFF8EC8FF);
+        } else if (this.cls == 2) {
+            Mob t = this.NearestVisible();
+            if (t == null) { return false; }
+            this.bombsUsed = this.bombsUsed + 1;
+            this.BlastAt(t.x, t.y, 1, 8 + this.depth + this.bombBonus + (this.HasRelic(19) ? 6 : 0));
+            this.Emit(Ev.Skill, t.x, t.y, 2);
+        } else {
+            this.invisT = 5;
+            this.Emit(Ev.Skill, this.px, this.py, 3);
+            this.Say(Tr.T("log.hide", "你融入了阴影。"), 0xFFC8B8FF);
+        }
+        this.skillCd = this.SkillMax();
+        if (this.cls != 1 && this.cls != 3) { this.EndTurn(); } else { this.EndTurn(); }
+        return true;
+    }
+
+    void BlastAt(int cx, int cy, int r, int dmg) {
+        Ev b = this.Emit(Ev.Bomb, cx, cy, dmg); b.x2 = r;
+        for (int i = 0; i < this.mobs.Count; i = i + 1) {
+            Mob m = this.mobs[i];
+            if (m.hp <= 0) { continue; }
+            int dx = m.x - cx; int dy = m.y - cy;
+            if (dx >= -r && dx <= r && dy >= -r && dy <= r) {
+                m.hp = m.hp - dmg; m.hurtT = 0; m.awake = true;
+                this.Emit(Ev.Hit, m.x, m.y, dmg);
+                if (m.hp <= 0) { this.KillMob(m); }
+            }
+        }
+    }
+
+    // 返回是否已使用
+    public bool UseItem(int slot) {
+        if (this.Busy() || slot < 0 || slot >= this.items.Count) { return false; }
+        int id = this.items[slot];
+        bool turn = true;
+        if (id == 0 || id == 1) {
+            if (this.hp >= this.maxHp && this.poison == 0 && this.burn == 0) { return false; }
+            int heal = id == 0 ? (int)Math.Round(this.maxHp * 0.45 * (100 + this.potionBonus + (this.HasRelic(17) ? 50 : 0)) / 100.0) : this.maxHp;
+            int before = this.hp;
+            this.hp = Math.Min(this.maxHp, this.hp + heal);
+            if (id == 1) { this.poison = 0; this.burn = 0; }
+            if (this.HasRelic(18)) { this.shield = Math.Min(40, this.shield + 6); }
+            this.potionsUsed = this.potionsUsed + 1;
+            this.Emit(Ev.Heal, this.px, this.py, this.hp - before);
+            this.Say(Tr.F("log.drink", "咕嘟——生命 +{0}", Convert.ToString(this.hp - before)), 0xFFFF9AAA);
+        } else if (id == 2) {
+            this.bombsUsed = this.bombsUsed + 1;
+            this.BlastAt(this.px, this.py, 2, 9 + this.bombBonus + this.depth + (this.HasRelic(19) ? 6 : 0));
+            this.Say(Tr.T("log.bomb", "轰！火药弹炸开了。"), 0xFFFFB25A);
+        } else if (id == 3) {
+            Ev b = this.Emit(Ev.Freeze, this.px, this.py, 99);
+            for (int i = 0; i < this.mobs.Count; i = i + 1) {
+                Mob m = this.mobs[i];
+                int dx = m.x - this.px; int dy = m.y - this.py;
+                if (m.hp > 0 && dx >= -2 && dx <= 2 && dy >= -2 && dy <= 2) {
+                    m.stun = Math.Max(m.stun, 3); m.hp = m.hp - 3; m.hurtT = 0; m.awake = true;
+                    this.Emit(Ev.Hit, m.x, m.y, 3);
+                    if (m.hp <= 0) { this.KillMob(m); }
+                }
+            }
+            this.Say(Tr.T("log.frost", "寒气四溢，周围的敌人被冻住了。"), 0xFF8EE0FF);
+        } else if (id == 4) {
+            this.RevealAll();
+            turn = false;
+        } else if (id == 5) {
+            this.BuildDist(this.px, this.py);
+            this.Blink();
+        } else if (id == 6) {
+            int dmg = 8 + this.depth;
+            for (int i = 0; i < this.mobs.Count; i = i + 1) {
+                Mob m = this.mobs[i];
+                if (m.hp > 0 && this.Visible(m.x, m.y)) {
+                    m.hp = m.hp - dmg; m.hurtT = 0; m.awake = true;
+                    Ev e = this.Emit(Ev.Bolt, this.px, this.py, 2); e.x2 = m.x; e.y2 = m.y;
+                    this.Emit(Ev.Hit, m.x, m.y, dmg);
+                    if (m.hp <= 0) { this.KillMob(m); }
+                }
+            }
+            this.Say(Tr.T("log.thunder", "雷霆劈落！"), 0xFFFFF06A);
+        } else if (id == 7) { this.strT = 20; this.Say(Tr.T("log.strength", "力量涌上来了：20 回合攻击 +3"), 0xFFFF7A3A); }
+        else if (id == 8) { this.ironT = 20; this.Say(Tr.T("log.iron", "皮肤硬如铁：20 回合防御 +3"), 0xFF9AB8D8); }
+        else if (id == 9) {
+            this.poison = 0; this.burn = 0;
+            int before = this.hp; this.hp = Math.Min(this.maxHp, this.hp + 6);
+            this.Emit(Ev.Heal, this.px, this.py, this.hp - before);
+        }
+        else if (id == 10) { this.invisT = 6; this.Say(Tr.T("log.smoke", "烟雾弥漫，你消失在敌人眼前。"), 0xFFC8C8D8); }
+        else if (id == 11) { this.atk = this.atk + 1; this.Say(Tr.T("log.whetstone", "刀锋更利了：攻击 +1"), 0xFFD8DDE6); turn = false; }
+        else if (id == 12) { this.maxHp = this.maxHp + 6; this.hp = this.hp + 6; this.Say(Tr.T("log.apple", "生命上限 +6"), 0xFFE0465A); turn = false; }
+        else if (id == 13) {
+            Mob t = this.NearestVisible();
+            if (t == null) { return false; }
+            int dmg = 10 + this.depth;
+            Ev e = this.Emit(Ev.Bolt, this.px, this.py, 3); e.x2 = t.x; e.y2 = t.y;
+            t.hp = t.hp - dmg; t.hurtT = 0; t.awake = true;
+            this.Emit(Ev.Hit, t.x, t.y, dmg);
+            if (t.hp <= 0) { this.KillMob(t); }
+        } else if (id == 14) {
+            if (this.skillCd == 0) { return false; }
+            this.skillCd = 0; turn = false; this.Say(Tr.T("log.horn", "号角长鸣，技能就绪！"), 0xFFE8C45A);
+        }
+        this.items.RemoveAt(slot);
+        if (turn) { this.EndTurn(); } else { this.ComputeFov(); }
+        return true;
+    }
+
+    public void RevealAll() {
+        for (int i = 0; i < W * H; i = i + 1) {
+            if (this.map[i] != Tile.Wall) { this.seen[i] = true; }
+            else {
+                int x = i % W; int y = i / W;
+                if (this.Walkable(x + 1, y) || this.Walkable(x - 1, y) || this.Walkable(x, y + 1) || this.Walkable(x, y - 1)) { this.seen[i] = true; }
+            }
+        }
+        for (int i = 0; i < this.loots.Count; i = i + 1) { if (this.loots[i].kind == Loot.Trap) { this.loots[i].seen = true; } }
+        this.Emit(Ev.Reveal, this.px, this.py, 0);
+        this.Say(Tr.T("log.reveal", "整层的轮廓、陷阱与密室浮现在眼前。"), 0xFFB8E0FF);
+    }
+
+    public void Descend() {
+        this.descendPending = false;
+        if (this.HasRelic(46)) { int g = this.gold * 15 / 100; this.gold = this.gold + g; if (g > 0) { this.Say(Tr.F("log.interest", "钱包生出利息 +{0}", Convert.ToString(g)), 0xFFFFD25A); } }
+        this.depth = this.depth + 1;
+        int heal = this.asc >= 9 ? 0 : 6;
+        if (this.HasRelic(42)) { heal = this.maxHp; }
+        this.hp = Math.Min(this.maxHp, this.hp + heal);
+        this.poison = 0; this.burn = 0;
+        this.Generate();
+        this.Emit(Ev.Descend, this.px, this.py, this.depth);
+        this.Say(Tr.F("log.floor", "第 {0} 层 · {1}", Convert.ToString(this.depth), Data.BiomeName(this.depth)), 0xFFB8D6FF);
+    }
+
+    // ------------------------------------------------------------------ 天赋
+    public List<int> RollPerks() {
+        List<int> all = new List<int>();
+        for (int i = 0; i < Data.PerkCount; i = i + 1) { all.Add(i); }
+        List<int> res = new List<int>();
+        while (res.Count < 3 && all.Count > 0) { int i = this.rng.Range(all.Count); res.Add(all[i]); all.RemoveAt(i); }
+        return res;
+    }
+    void ApplyPerkEffect(int id) {
+        if (id == 0) { this.maxHp = this.maxHp + 10; this.hp = this.maxHp; }
+        else if (id == 1) { this.atk = this.atk + 2; }
+        else if (id == 2) { this.def = this.def + 1; }
+        else if (id == 3) { this.lifesteal = this.lifesteal + 2; }
+        else if (id == 4) { this.vision = this.vision + 1; this.crit = this.crit + 10; }
+        else if (id == 5) { this.potionBonus = this.potionBonus + 50; this.AddItem(0); }
+        else if (id == 6) { this.bombBonus = this.bombBonus + 5; this.AddItem(2); this.AddItem(2); }
+        else if (id == 7) { this.thorns = this.thorns + 2; }
+        else if (id == 8) { this.dodge = this.dodge + 8; }
+        else if (id == 9) { this.cdReduce = this.cdReduce + 3; }
+    }
+    public void ApplyPerk(int id) {
+        this.ApplyPerkEffect(id);
+        this.perks.Add(id);
+        if (this.pendingLevelUps > 0) { this.pendingLevelUps = this.pendingLevelUps - 1; }
+        this.hp = Math.Min(this.maxHp, this.hp + 4);
+        this.ComputeFov();
+    }
+
+    // ------------------------------------------------------------------ 商店
+    public int Price(int stock) {
+        int p = stock >= 100 ? 110 + Data.Relics()[stock - 100].tier * 50 : Data.Items()[stock].price;
+        p = p + (this.depth - 2) * 4;
+        if (this.asc >= 5) { p = p * 13 / 10; }
+        if (this.HasRelic(13)) { p = p * 7 / 10; }
+        return p;
+    }
+    public int HealPrice() { int p = 30 + this.depth * 4; if (this.HasRelic(13)) { p = p * 7 / 10; } return p; }
+    public bool Buy(int i) {
+        if (i < 0 || i >= this.shopStock.Count || this.shopSold[i]) { return false; }
+        int s = this.shopStock[i];
+        int cost = this.Price(s);
+        if (this.gold < cost) { return false; }
+        if (s < 100 && this.items.Count >= this.Slots()) { return false; }
+        this.gold = this.gold - cost;
+        this.spent = this.spent + cost;
+        if (s >= 100) { this.GainRelic(s - 100); } else { this.AddItem(s); }
+        this.shopSold[i] = true;
+        return true;
+    }
+    public bool BuyHeal() {
+        int c = this.HealPrice();
+        if (this.shopHealUsed || this.gold < c || this.hp >= this.maxHp) { return false; }
+        this.gold = this.gold - c; this.spent = this.spent + c;
+        this.hp = this.maxHp; this.poison = 0; this.burn = 0; this.shopHealUsed = true;
+        return true;
+    }
+
+    // ------------------------------------------------------------------ 事件
+    public bool EventCanA(int id) {
+        if (id == 1) { return this.gold >= 20; }
+        if (id == 2) { return this.items.Contains(0) || this.items.Contains(1); }
+        if (id == 3) { return this.gold >= 30; }
+        if (id == 7) { return this.gold >= 40; }
+        if (id == 8) { return this.maxHp > 16; }
+        return true;
+    }
+    public bool EventCanB(int id) {
+        if (id == 7) { return this.gold >= 40; }
+        return true;
+    }
+    public bool EventBIsLeave(int id) { return !(id == 5 || id == 7); }
+    // choice 0 = A, 1 = B；返回结果文字
+    public string DoEvent(int x, int y, int choice) {
+        Loot l = this.LootAt(x, y);
+        if (l == null || l.kind != Loot.Event) { return ""; }
+        int id = l.amount;
+        if (choice == 1 && this.EventBIsLeave(id)) { return Tr.T("ev.leave", "你转身离开了。"); }
+        if (choice == 0 && !this.EventCanA(id)) { return ""; }
+        if (choice == 1 && !this.EventCanB(id)) { return ""; }
+        this.loots.Remove(l);
+        this.eventsDone = this.eventsDone + 1;
+        string res = "";
+        if (id == 0) {
+            int cost = Math.Max(1, this.maxHp / 4);
+            this.hp = Math.Max(1, this.hp - cost);
+            int r = this.RandomRelic(-1); this.GainRelic(r);
+            res = Tr.F("ev.0.res", "鲜血渗入石槽，祭坛吐出了「{0}」。", Data.Relics()[r].name);
+        } else if (id == 1) {
+            this.gold = this.gold - 20;
+            int r = this.rng.Range(100);
+            if (r < 40) { this.hp = this.maxHp; res = Tr.T("ev.1.heal", "泉水涌起，你的伤口全部愈合了。"); }
+            else if (r < 75) { int it = this.RandomItem(); this.AddItem(it); res = Tr.F("ev.1.item", "池底浮上来一件「{0}」。", Data.Items()[it].name); }
+            else { res = Tr.T("ev.1.none", "泉水沉默不语。"); }
+        } else if (id == 2) {
+            int idx = this.items.IndexOf(0); if (idx < 0) { idx = this.items.IndexOf(1); }
+            this.items.RemoveAt(idx);
+            int r = this.RandomRelic(-1); this.GainRelic(r);
+            res = Tr.F("ev.2.res", "冒险者感激地塞给你「{0}」。", Data.Relics()[r].name);
+        } else if (id == 3) {
+            if (this.rng.Range(100) < 50) { this.gold = this.gold + 30; res = Tr.T("ev.3.win", "骰子停在六点——你赢了 30 金币！"); }
+            else { this.gold = this.gold - 30; res = Tr.T("ev.3.lose", "骷髅咯咯直笑，收走了你的 30 金币。"); }
+        } else if (id == 4) {
+            int r = this.RandomRelic(-1); this.GainRelic(r);
+            this.curse = 1;
+            res = Tr.F("ev.4.res", "锁链断裂，你拿到「{0}」，但本层的怪物变得更凶了。", Data.Relics()[r].name);
+        } else if (id == 5) {
+            if (choice == 0) {
+                this.xp = this.xp + 25;
+                while (this.xp >= this.XpNeed()) { this.xp = this.xp - this.XpNeed(); this.level = this.level + 1; this.pendingLevelUps = this.pendingLevelUps + 1; this.Emit(Ev.LevelUp, this.px, this.py, this.level); }
+                res = Tr.T("ev.5.resA", "你从典籍中领悟了不少（经验 +25）。");
+            } else { this.RevealAll(); res = Tr.T("ev.5.resB", "你抄下了一张本层的地图。"); }
+        } else if (id == 6) {
+            if (this.rng.Range(100) < 55) { this.maxHp = this.maxHp + 6; this.hp = this.hp + 6; res = Tr.T("ev.6.good", "蘑菇意外地滋补：生命上限 +6。"); }
+            else { this.AddPoison(6); res = Tr.T("ev.6.bad", "呕……你中毒了。"); }
+        } else if (id == 7) {
+            this.gold = this.gold - 40; this.spent = this.spent + 40;
+            if (choice == 0) { this.atk = this.atk + 1; res = Tr.T("ev.7.resA", "铁匠把你的武器磨得锃亮：攻击 +1。"); }
+            else { this.def = this.def + 1; res = Tr.T("ev.7.resB", "铁匠给你的护甲加了几块铆钉：防御 +1。"); }
+        } else if (id == 8) {
+            this.maxHp = this.maxHp - 6; if (this.hp > this.maxHp) { this.hp = this.maxHp; }
+            this.atk = this.atk + 2;
+            res = Tr.T("ev.8.res", "一阵寒意掠过——生命上限 -6，攻击 +2。");
+        } else if (id == 9) {
+            if (this.rng.Range(100) < 60) { int r = this.RandomRelic(-1); this.GainRelic(r); res = Tr.F("ev.9.good", "你蹑手蹑脚地拿到了「{0}」。", Data.Relics()[r].name); }
+            else {
+                int gx = this.px + 1; int gy = this.py;
+                if (!this.FreeCell(gx, gy)) { gx = this.px - 1; }
+                if (!this.FreeCell(gx, gy)) { gx = this.px; gy = this.py + 1; }
+                Mob m = this.Spawn(Mob.Skeleton, gx, gy);
+                m.elite = true; m.affix = 0; this.ApplyAffix(m, 0); m.maxHp = m.maxHp * 3 / 2; m.hp = m.maxHp; m.awake = true;
+                res = Tr.T("ev.9.bad", "守卫猛地睁眼！一名狂暴骸骨卫兵扑了上来。");
+            }
+        }
+        this.Say(res, 0xFFE8D8B0);
+        this.ComputeFov();
+        return res;
+    }
+
+    public int Score() {
+        int s = this.depth * 100 + this.gold + this.kills * 10 + this.level * 20 + this.guardians * 50 + (this.won ? 2000 : 0);
+        if (this.asc > 0) { s = s + this.asc * 300; }
+        if (this.asc < 0) { s = s / 2; }
+        return s;
+    }
+    public int Shards() {
+        int s = this.depth * 2 + this.kills / 8 + this.guardians * 2 + this.sporeKills * 10 + (this.won ? 25 : 0);
+        if (this.asc > 0) { s = s + this.asc * 3; }
+        if (this.asc < 0) { s = s / 2; }
+        return s;
+    }
+
+    // ------------------------------------------------------------------ 续玩存档（楼层入口时的状态）
+    static string Join(List<int> l) {
+        string s = "";
+        for (int i = 0; i < l.Count; i = i + 1) { s = s + (i > 0 ? "," : "") + Convert.ToString(l[i]); }
+        return s;
+    }
+    static List<int> Split(string s) {
+        List<int> r = new List<int>();
+        if (s == null || s == "") { return r; }
+        List<string> p = s.Split(',');
+        for (int i = 0; i < p.Count; i = i + 1) { if (p[i] != "") { r.Add(Convert.ToInt32(p[i])); } }
+        return r;
+    }
+    public string Serialize() {
+        int[] v = new int[] { 3, this.seed, this.asc, this.depth, this.hp, this.maxHp, this.atk, this.def, this.level, this.xp,
+            this.gold, this.vision, this.crit, this.dodge, this.lifesteal, this.thorns, this.potionBonus, this.bombBonus, this.cdReduce,
+            this.kills, this.turns, this.rng.state, this.cls, this.elites, this.guardians, this.chests, this.secrets, this.eventsDone,
+            this.potionsUsed, this.bombsUsed, this.trapsHit, this.spent, this.sporeKills, this.maxGoldHeld, this.phoenixUsed ? 1 : 0, this.skillCd, this.shield };
+        string s = "";
+        for (int i = 0; i < v.Length; i = i + 1) { s = s + (i > 0 ? "," : "") + Convert.ToString(v[i]); }
+        return s + ";" + World.Join(this.perks) + ";" + World.Join(this.relics) + ";" + World.Join(this.items);
+    }
+    public bool Restore(string s) {
+        if (s == null || s == "") { return false; }
+        List<string> parts = s.Split(';');
+        if (parts.Count < 4) { return false; }
+        List<int> v = World.Split(parts[0]);
+        if (v.Count < 37 || v[0] != 3) { return false; }
+        this.seed = v[1]; this.asc = v[2]; this.depth = v[3]; this.hp = v[4]; this.maxHp = v[5]; this.atk = v[6]; this.def = v[7];
+        this.level = v[8]; this.xp = v[9]; this.gold = v[10]; this.vision = v[11]; this.crit = v[12]; this.dodge = v[13];
+        this.lifesteal = v[14]; this.thorns = v[15]; this.potionBonus = v[16]; this.bombBonus = v[17]; this.cdReduce = v[18];
+        this.kills = v[19]; this.turns = v[20]; this.rng = new KRng(v[21]); this.cls = v[22]; this.elites = v[23]; this.guardians = v[24];
+        this.chests = v[25]; this.secrets = v[26]; this.eventsDone = v[27]; this.potionsUsed = v[28]; this.bombsUsed = v[29];
+        this.trapsHit = v[30]; this.spent = v[31]; this.sporeKills = v[32]; this.maxGoldHeld = v[33]; this.phoenixUsed = v[34] == 1;
+        this.skillCd = v[35]; this.shield = v[36];
+        if (this.depth < 1 || this.depth > MaxDepth || this.cls < 0 || this.cls > 3 || this.hp <= 0) { return false; }
+        this.perks = World.Split(parts[1]); this.relics = World.Split(parts[2]); this.items = World.Split(parts[3]);
+        for (int i = 0; i < this.relics.Count; i = i + 1) { if (this.relics[i] < 0 || this.relics[i] >= Data.RelicCount) { return false; } this.seenRelic[this.relics[i]] = true; }
+        for (int i = 0; i < this.items.Count; i = i + 1) { if (this.items[i] < 0 || this.items[i] >= Data.ItemCount) { return false; } }
+        this.poison = 0; this.burn = 0; this.strT = 0; this.ironT = 0; this.invisT = 0;
+        this.dead = false; this.won = false; this.pendingLevelUps = 0; this.descendPending = false; this.wardenKills = 0;
+        this.log.Clear();
+        this.Generate();
+        this.Say(Tr.F("log.resume", "你回到了第 {0} 层的入口。", Convert.ToString(this.depth)), 0xFFFFE2A0);
+        return true;
+    }
+
+    // ------------------------------------------------------------------ 新手教程：手工布置的四间小屋
+    public void SetupTutorial() {
+        this.NewRun(424242, 0, 0);
+        this.mobs.Clear(); this.loots.Clear(); this.items.Clear();
+        for (int i = 0; i < W * H; i = i + 1) { this.map[i] = Tile.Wall; this.seen[i] = false; }
+        this.roomX.Clear(); this.roomY.Clear(); this.roomW.Clear(); this.roomH.Clear();
+        int[] rx = new int[] { 2, 12, 22, 32 };
+        for (int k = 0; k < 4; k = k + 1) {
+            this.Carve(rx[k], 12, 7, 7);
+            this.roomX.Add(rx[k]); this.roomY.Add(12); this.roomW.Add(7); this.roomH.Add(7);
+            if (k < 3) { this.Carve(rx[k] + 7, 15, 3, 1); this.map[15 * W + rx[k] + 8] = Tile.Door; }
+        }
+        this.px = 4; this.py = 15;
+        this.map[15 * W + 37] = Tile.Stairs;
+        this.depth = 1;
+        this.ComputeFov();
+        this.log.Clear();
+        this.Say(Tr.T("log.tutorial", "训练坑道：跟着提示走一遍。"), 0xFFFFE2A0);
+    }
+    public void TutSpawn(int step) {
+        if (step == 1) { Mob m = this.Spawn(Mob.Slime, 15, 15); m.hp = 5; m.maxHp = 5; m.atk = 1; }
+        if (step == 2) { this.PlaceLoot(Loot.Item, 16, 13, 0); }
+        if (step == 3) { this.hp = this.maxHp / 2; }
+        if (step == 4) {
+            Mob a = this.Spawn(Mob.Rat, 25, 13); a.awake = true; a.atk = 1;
+            Mob b = this.Spawn(Mob.Rat, 25, 17); b.awake = true; b.atk = 1;
+            this.skillCd = 0;
+        }
+        if (step == 5) { this.PlaceLoot(Loot.Chest, 35, 13, 0); }
+    }
+}

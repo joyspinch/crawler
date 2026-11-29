@@ -1,4 +1,4 @@
 name = crawler
 type = gui
-entry = src/main.zan
+entry = src/CrApp.zan
 target = exe
