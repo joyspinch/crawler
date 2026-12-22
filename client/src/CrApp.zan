@@ -70,6 +70,8 @@ public class CrApp : IGuiHostLoop {
     public bool tourDone;
 
     public void Start(GuiHost h) {
+        bool ready = false;
+        try {
         this.host = h;
         if (Environment.GetEnvironmentVariable("KIT_GPU") != "1") { Canvas.SetBackend(0); }
         LangData.Register();
@@ -96,6 +98,10 @@ public class CrApp : IGuiHostLoop {
         bool touring = this.tour != null && this.tour != "";
         if (!touring && Tr.NeedsPick()) { this.Go(SLang); }
         else if (!touring && this.meta.Get("tutDone") == 0 && this.meta.Get("runs") == 0) { this.StartTutorial(); }
+        ready = true;
+        } finally {
+            if (!ready) { Snap.Close(); CrSound.Shutdown(); Sfx.Shutdown(); }
+        }
     }
 
     void ApplyVolumes() {
@@ -1671,7 +1677,15 @@ public class CrApp : IGuiHostLoop {
         for (int i = 0; i < ls.Count; i = i + 1) { G.Text(x + 12, y + 34 + i * 19, ls[i], 0xFFF0E4CC, 14, false); }
     }
 
-    public void Stop(GuiHost h) { this.meta.Save(); }
+    public void Stop(GuiHost h) {
+        try {
+            if (this.meta != null) { this.meta.Save(); }
+        } finally {
+            Snap.Close();
+            CrSound.Shutdown();
+            Sfx.Shutdown();
+        }
+    }
 
     // ------------------------------------------------------------------ 巡演截图
     void Shot(string n) {
@@ -1778,9 +1792,13 @@ public class CrMain {
         if (Environment.GetEnvironmentVariable("CR_HEADLESS") == "1") {
             // 无窗口巡演：屏幕锁定时 GuiHost 不会刷新，这里直接驱动逻辑并离屏截图
             CrApp app = new CrApp();
-            app.Start(null);
-            int guard = 0;
-            while (!app.tourDone && guard < 20000) { guard = guard + 1; app.Update(null, 16); }
+            try {
+                app.Start(null);
+                int guard = 0;
+                while (!app.tourDone && guard < 20000) { guard = guard + 1; app.Update(null, 16); }
+            } finally {
+                app.Stop(null);
+            }
             return;
         }
         GuiHost host = new GuiHost(Tr.T("ui.drawMenu.1", "地底爬行"), 1280, 720, 16);

@@ -17,26 +17,65 @@ public class CrSound {
     static KRng rng;
 
     public static void Init() {
+        CrSound.Shutdown();
         if (!Audio.IsOpen()) { return; }
-        CrSound.rng = new KRng(777);
-        string dir = Path.Combine(Path.GetTempPath(), "zan-crawler-sfx-v2");
-        if (!Directory.Exists(dir)) { Directory.CreateDirectory(dir); }
-        CrSound.cStep = CrSound.Make(dir, "step", CrSound.Knock(0.06, 180, 0.25));
-        CrSound.cBump = CrSound.Make(dir, "bump", CrSound.Knock(0.1, 90, 0.5));
-        CrSound.cHit = CrSound.Make(dir, "hit", CrSound.Slash(0.16, 1.0));
-        CrSound.cCrit = CrSound.Make(dir, "crit", CrSound.Slash(0.26, 1.5));
-        CrSound.cHurt = CrSound.Make(dir, "hurt", CrSound.Sweep(320, 90, 0.22, 0.7, true));
-        CrSound.cKill = CrSound.Make(dir, "kill", CrSound.Sweep(500, 1400, 0.18, 0.5, false));
-        CrSound.cPotion = CrSound.Make(dir, "potion", CrSound.Bubbles(0.45));
-        CrSound.cDescend = CrSound.Make(dir, "descend", CrSound.Sweep(600, 120, 0.9, 0.5, false));
-        CrSound.cLevel = CrSound.Make(dir, "level", CrSound.Arp(new double[] { 440, 554.4, 659.3, 880, 1108.7 }, 0.07, 1.1));
-        CrSound.cBolt = CrSound.Make(dir, "bolt", CrSound.Sweep(1400, 300, 0.25, 0.4, true));
-        CrSound.cChest = CrSound.Make(dir, "chest", CrSound.Arp(new double[] { 523.3, 784, 1046.5 }, 0.06, 0.7));
-        CrSound.cTrap = CrSound.Make(dir, "trap", CrSound.Slash(0.2, 0.8));
-        CrSound.cPick = CrSound.Make(dir, "pick", CrSound.Arp(new double[] { 880, 1318.5 }, 0.05, 0.3));
-        CrSound.cRoar = CrSound.Make(dir, "roar", CrSound.Sweep(110, 55, 1.2, 0.9, true));
-        CrSound.music = CrSound.Make(dir, "music", CrSound.Music());
-        CrSound.ok = true;
+        bool ready = false;
+        try {
+            CrSound.rng = new KRng(777);
+            string dir = Path.Combine(Path.GetTempPath(), "zan-crawler-sfx-v2");
+            if (!Directory.Exists(dir)) { Directory.CreateDirectoryRecursive(dir); }
+            CrSound.cStep = CrSound.Make(dir, "step", CrSound.Knock(0.06, 180, 0.25));
+            CrSound.cBump = CrSound.Make(dir, "bump", CrSound.Knock(0.1, 90, 0.5));
+            CrSound.cHit = CrSound.Make(dir, "hit", CrSound.Slash(0.16, 1.0));
+            CrSound.cCrit = CrSound.Make(dir, "crit", CrSound.Slash(0.26, 1.5));
+            CrSound.cHurt = CrSound.Make(dir, "hurt", CrSound.Sweep(320, 90, 0.22, 0.7, true));
+            CrSound.cKill = CrSound.Make(dir, "kill", CrSound.Sweep(500, 1400, 0.18, 0.5, false));
+            CrSound.cPotion = CrSound.Make(dir, "potion", CrSound.Bubbles(0.45));
+            CrSound.cDescend = CrSound.Make(dir, "descend", CrSound.Sweep(600, 120, 0.9, 0.5, false));
+            CrSound.cLevel = CrSound.Make(dir, "level", CrSound.Arp(new double[] { 440, 554.4, 659.3, 880, 1108.7 }, 0.07, 1.1));
+            CrSound.cBolt = CrSound.Make(dir, "bolt", CrSound.Sweep(1400, 300, 0.25, 0.4, true));
+            CrSound.cChest = CrSound.Make(dir, "chest", CrSound.Arp(new double[] { 523.3, 784, 1046.5 }, 0.06, 0.7));
+            CrSound.cTrap = CrSound.Make(dir, "trap", CrSound.Slash(0.2, 0.8));
+            CrSound.cPick = CrSound.Make(dir, "pick", CrSound.Arp(new double[] { 880, 1318.5 }, 0.05, 0.3));
+            CrSound.cRoar = CrSound.Make(dir, "roar", CrSound.Sweep(110, 55, 1.2, 0.9, true));
+            CrSound.music = CrSound.Make(dir, "music", CrSound.Music());
+            CrSound.ok = true;
+            ready = true;
+        } finally {
+            if (!ready) {
+                CrSound.Shutdown();
+            }
+        }
+    }
+
+    static void CloseClip(ref AudioClip c) {
+        if (c != null) {
+            c.Close();
+            c = null;
+        }
+    }
+
+    public static void Shutdown() {
+        CrSound.ok = false;
+        if (CrSound.musicVoice != null) {
+            CrSound.musicVoice.Stop();
+            CrSound.musicVoice = null;
+        }
+        CrSound.CloseClip(ref CrSound.cStep);
+        CrSound.CloseClip(ref CrSound.cBump);
+        CrSound.CloseClip(ref CrSound.cHit);
+        CrSound.CloseClip(ref CrSound.cCrit);
+        CrSound.CloseClip(ref CrSound.cHurt);
+        CrSound.CloseClip(ref CrSound.cKill);
+        CrSound.CloseClip(ref CrSound.cPotion);
+        CrSound.CloseClip(ref CrSound.cDescend);
+        CrSound.CloseClip(ref CrSound.cLevel);
+        CrSound.CloseClip(ref CrSound.cBolt);
+        CrSound.CloseClip(ref CrSound.cChest);
+        CrSound.CloseClip(ref CrSound.cTrap);
+        CrSound.CloseClip(ref CrSound.cPick);
+        CrSound.CloseClip(ref CrSound.cRoar);
+        CrSound.CloseClip(ref CrSound.music);
     }
 
     static AudioClip Make(string dir, string name, float[] pcm) {
