@@ -1,0 +1,5 @@
+name = crawler
+type = gui
+entry = client/src/CrApp.zan
+target = exe
+capabilities = ["Clipboard", "File", "Native", "Net", "Process"]

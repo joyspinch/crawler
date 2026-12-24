@@ -1,0 +1,13 @@
+name = "crawler"
+version = "0.1.0"
+description = "Native dungeon crawler game built on Zan.Game and Zan.Gui"
+license = "LicenseRef-Zan-MIT-Custom"
+capabilities = ["Clipboard", "File", "Native", "Net", "Process"]
+
+[dependencies]
+Zan.Desktop = { version = "^1.0.0", source = "github:joyspinch/zan-desktop#main" }
+Zan.Game = { version = "^1.0.0", source = "github:joyspinch/zan-game#main" }
+Zan.Game.Gui = { version = "^1.0.0", source = "github:joyspinch/zan-game-gui#main" }
+Zan.Globalization = { version = "^1.0.0", source = "github:joyspinch/zan-globalization#main" }
+Zan.Gui = { version = "^1.0.0", source = "github:joyspinch/zan-gui#main" }
+Zan.Json = { version = "^1.0.0", source = "github:joyspinch/zan-json#main" }
